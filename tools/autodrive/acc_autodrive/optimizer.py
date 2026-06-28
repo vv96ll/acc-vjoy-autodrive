@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from .models import RoutePoint
-from .route import Route
+from .route import Route, planar_distance, recompute_route_geometry
 
 
 def optimize_stability(route_path: Path, log_path: Path, output_path: Path) -> int:
@@ -126,6 +126,132 @@ def cap_speed_profile(
 
     Route.save(output_path, capped)
     return len(capped)
+
+
+def generate_physics_speed_profile(
+    route_path: Path,
+    output_path: Path,
+    *,
+    lateral_accel_ms2: float = 0.0,
+    lateral_accel_percentile: float = 0.92,
+    lateral_accel_scale: float = 0.92,
+    brake_accel_ms2: float = 8.5,
+    accel_ms2: float = 4.0,
+    min_speed_kmh: float = 40.0,
+    max_speed_kmh: float = 0.0,
+    curvature_epsilon: float = 1e-4,
+    smooth_radius: int = 5,
+) -> int:
+    route = Route.load(route_path)
+    if len(route.points) < 3:
+        raise ValueError("route must contain at least three points")
+
+    curvatures = [route.curvature_at(idx) for idx in range(len(route.points))]
+    if lateral_accel_ms2 <= 0.0:
+        lateral_accel_ms2 = _estimate_lateral_accel(route, curvatures, lateral_accel_percentile, lateral_accel_scale)
+
+    max_speed_ms = max(point.speed_kmh for point in route.points) / 3.6 if max_speed_kmh <= 0.0 else max_speed_kmh / 3.6
+    min_speed_ms = max(1.0, min_speed_kmh / 3.6)
+    brake_accel_ms2 = max(0.1, brake_accel_ms2)
+    accel_ms2 = max(0.1, accel_ms2)
+    curvature_epsilon = max(1e-8, curvature_epsilon)
+
+    speeds = []
+    for curvature in curvatures:
+        curve_speed = math.sqrt(max(0.1, lateral_accel_ms2) / (abs(curvature) + curvature_epsilon))
+        speeds.append(max(min_speed_ms, min(max_speed_ms, curve_speed)))
+
+    segment_lengths = _segment_lengths(route)
+    for _ in range(2):
+        for idx in reversed(range(len(speeds))):
+            nxt = (idx + 1) % len(speeds)
+            speeds[idx] = min(
+                speeds[idx],
+                math.sqrt(speeds[nxt] * speeds[nxt] + 2.0 * brake_accel_ms2 * segment_lengths[idx]),
+            )
+        for idx in range(len(speeds)):
+            nxt = (idx + 1) % len(speeds)
+            speeds[nxt] = min(
+                speeds[nxt],
+                math.sqrt(speeds[idx] * speeds[idx] + 2.0 * accel_ms2 * segment_lengths[idx]),
+            )
+
+    if smooth_radius > 0:
+        speeds = _smooth_circular(speeds, smooth_radius)
+        for _ in range(2):
+            for idx in reversed(range(len(speeds))):
+                nxt = (idx + 1) % len(speeds)
+                speeds[idx] = min(
+                    speeds[idx],
+                    math.sqrt(speeds[nxt] * speeds[nxt] + 2.0 * brake_accel_ms2 * segment_lengths[idx]),
+                )
+            for idx in range(len(speeds)):
+                nxt = (idx + 1) % len(speeds)
+                speeds[nxt] = min(
+                    speeds[nxt],
+                    math.sqrt(speeds[idx] * speeds[idx] + 2.0 * accel_ms2 * segment_lengths[idx]),
+                )
+
+    profiled = []
+    for point, speed_ms in zip(route.points, speeds):
+        profiled.append(
+            RoutePoint(
+                index=point.index,
+                distance_m=point.distance_m,
+                x=point.x,
+                y=point.y,
+                z=point.z,
+                heading=point.heading,
+                speed_kmh=speed_ms * 3.6,
+                gear=point.gear,
+                rpm=point.rpm,
+                normalized_car_position=point.normalized_car_position,
+                lap=point.lap,
+                curvature=point.curvature,
+            )
+        )
+
+    Route.save(output_path, recompute_route_geometry(profiled))
+    return len(profiled)
+
+
+def _estimate_lateral_accel(
+    route: Route,
+    curvatures: list[float],
+    percentile: float,
+    scale: float,
+) -> float:
+    samples = []
+    for point, curvature in zip(route.points, curvatures):
+        speed_ms = max(0.0, point.speed_kmh / 3.6)
+        lateral_accel = speed_ms * speed_ms * abs(curvature)
+        if lateral_accel > 0.5:
+            samples.append(lateral_accel)
+    if not samples:
+        return 9.0
+    return max(3.0, _percentile(samples, percentile) * max(0.1, scale))
+
+
+def _segment_lengths(route: Route) -> list[float]:
+    result = []
+    for idx, point in enumerate(route.points):
+        nxt = route.points[(idx + 1) % len(route.points)]
+        result.append(max(1e-6, planar_distance(point.x, point.z, nxt.x, nxt.z)))
+    return result
+
+
+def _percentile(values: list[float], percentile: float) -> float:
+    if not values:
+        raise ValueError("percentile requires at least one value")
+    percentile = max(0.0, min(1.0, percentile))
+    ordered = sorted(values)
+    pos = (len(ordered) - 1) * percentile
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return ordered[lo]
+    ratio = pos - lo
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * ratio
 
 
 def optimize_line(

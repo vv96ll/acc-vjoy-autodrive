@@ -35,6 +35,47 @@ python D:\work\acc\tools\autodrive\run.py record-route `
   --stop-after-laps 1
 ```
 
+Preprocess a recorded route into an even spatial trajectory with curvature and target-acceleration columns:
+
+```powershell
+python D:\work\acc\tools\autodrive\run.py preprocess-route `
+  --route D:\work\acc\data\routes\monza_valid_flying_lap_v78_manualspeed_invalid_guards.csv `
+  --output D:\work\acc\data\routes\monza_valid_flying_lap_v80_v78_preprocessed_1m.csv `
+  --spacing 1.0 `
+  --smooth-radius 1.0 `
+  --smooth-speed-radius 3.0
+```
+
+Generate a curvature/braking/acceleration-limited speed profile:
+
+```powershell
+python D:\work\acc\tools\autodrive\run.py generate-speed-profile `
+  --route D:\work\acc\data\routes\monza_valid_flying_lap_v80_v78_preprocessed_1m.csv `
+  --output D:\work\acc\data\routes\monza_valid_flying_lap_v82_v80_physics_speed_balanced.csv `
+  --lat-accel 16.0 `
+  --brake-accel 11.0 `
+  --accel 5.5 `
+  --min-speed 45.0 `
+  --max-speed 268.0 `
+  --smooth-radius 8
+```
+
+Test the generated acceleration profile with target-acceleration longitudinal control:
+
+```powershell
+python D:\work\acc\tools\autodrive\run.py dry-run `
+  --route D:\work\acc\data\routes\monza_valid_flying_lap_v82_v80_physics_speed_balanced.csv `
+  --log D:\work\acc\data\logs\monza_valid_flying_lap_v82_accel_dryrun.jsonl `
+  --longitudinal-controller accel `
+  --accel-feedforward 1.0 `
+  --accel-speed-kp 0.45 `
+  --accel-speed-kd 0.04 `
+  --throttle-accel 5.5 `
+  --brake-decel 11.0 `
+  --accel-deadband 0.20 `
+  --brake-accel-deadband 0.30
+```
+
 Dry-run the controller without writing vJoy:
 
 ```powershell

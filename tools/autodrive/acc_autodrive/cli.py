@@ -12,8 +12,15 @@ from typing import TextIO
 
 from .control import RouteFollower, normalize_angle
 from .models import ControlCommand, DriveConfig, TelemetryFrame
-from .optimizer import cap_speed_profile, optimize_lap_profile, optimize_line, optimize_stability, transfer_speed_profile
-from .route import Route, RouteRecorder, planar_distance
+from .optimizer import (
+    cap_speed_profile,
+    generate_physics_speed_profile,
+    optimize_lap_profile,
+    optimize_line,
+    optimize_stability,
+    transfer_speed_profile,
+)
+from .route import Route, RouteRecorder, planar_distance, preprocess_route
 from .telemetry import AccSharedMemoryReader
 from .vjoy import VJoyDevice
 
@@ -40,6 +47,13 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--max-points", type=int, default=0, help="0 means unlimited")
     record.add_argument("--stop-after-laps", type=int, default=0, help="Stop after this many completed laps, 0 means manual Ctrl+C")
     record.add_argument("--stop-after-wraps", type=int, default=0, help="Stop after this many start/finish position wraps, 0 means disabled")
+
+    preprocess = sub.add_parser("preprocess-route", help="Resample and smooth a route into a regular spatial trajectory")
+    preprocess.add_argument("--route", type=Path, required=True)
+    preprocess.add_argument("--output", type=Path, required=True)
+    preprocess.add_argument("--spacing", type=float, default=1.0, help="Target point spacing in meters")
+    preprocess.add_argument("--smooth-radius", type=float, default=0.0, help="Circular position smoothing radius in meters")
+    preprocess.add_argument("--smooth-speed-radius", type=float, default=0.0, help="Circular speed smoothing radius in meters")
 
     dry = sub.add_parser("dry-run", help="Read route and telemetry, print commands, do not write vJoy")
     dry.add_argument("--route", type=Path, required=True)
@@ -178,6 +192,19 @@ def build_parser() -> argparse.ArgumentParser:
     cap_speed.add_argument("--output", type=Path, required=True)
     cap_speed.add_argument("--range", action="append", default=[], help="Cap route indices in START:END; can be repeated")
 
+    physics_speed = sub.add_parser("generate-speed-profile", help="Generate a curvature/brake/accel-limited route speed profile")
+    physics_speed.add_argument("--route", type=Path, required=True)
+    physics_speed.add_argument("--output", type=Path, required=True)
+    physics_speed.add_argument("--lat-accel", type=float, default=0.0, help="Lateral accel limit in m/s^2; 0 estimates from the input route")
+    physics_speed.add_argument("--lat-percentile", type=float, default=0.92, help="Input-route lateral acceleration percentile used when --lat-accel is 0")
+    physics_speed.add_argument("--lat-scale", type=float, default=0.92, help="Safety scale applied to estimated lateral acceleration")
+    physics_speed.add_argument("--brake-accel", type=float, default=8.5, help="Usable braking deceleration in m/s^2")
+    physics_speed.add_argument("--accel", type=float, default=4.0, help="Usable forward acceleration in m/s^2")
+    physics_speed.add_argument("--min-speed", type=float, default=40.0, help="Minimum generated speed in km/h")
+    physics_speed.add_argument("--max-speed", type=float, default=0.0, help="Maximum generated speed in km/h; 0 uses input route max")
+    physics_speed.add_argument("--curvature-epsilon", type=float, default=1e-4)
+    physics_speed.add_argument("--smooth-radius", type=int, default=5, help="Circular speed smoothing radius in points")
+
     analyze_route_cmd = sub.add_parser("analyze-route", help="Estimate target lap time from a route speed profile")
     analyze_route_cmd.add_argument("--route", type=Path, required=True)
     analyze_route_cmd.add_argument("--speed-scale", type=float, default=1.0)
@@ -227,6 +254,17 @@ def main(argv: list[str] | None = None) -> int:
         return test_vjoy_response(args, config)
     if args.command == "record-route":
         return record_route(args, config)
+    if args.command == "preprocess-route":
+        route = Route.load(args.route)
+        points = preprocess_route(
+            route,
+            spacing_m=args.spacing,
+            smooth_radius_m=args.smooth_radius,
+            smooth_speed_radius_m=args.smooth_speed_radius,
+        )
+        Route.save(args.output, points)
+        print(f"Wrote preprocessed route with {len(points)} points: {args.output}")
+        return 0
     if args.command == "dry-run":
         config = DriveConfig(
             loop_hz=args.loop_hz,
@@ -241,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
             stanley_cross_track_gain=args.stanley_gain,
             stanley_lateral_damping_gain=args.stanley_lateral_damping,
             stanley_softening_speed_ms=args.stanley_softening,
+            stanley_curvature_feedforward_gain=args.stanley_curvature_feedforward,
             stanley_low_speed_cross_track_scale=args.stanley_low_speed_cross_track_scale,
             stanley_low_speed_max_kmh=args.stanley_low_speed_max_speed,
             stanley_low_speed_min_error_m=args.stanley_low_speed_min_error,
@@ -263,6 +302,14 @@ def main(argv: list[str] | None = None) -> int:
             speed_kp=args.speed_kp,
             speed_ki=args.speed_ki,
             speed_kd=args.speed_kd,
+            longitudinal_controller=args.longitudinal_controller,
+            accel_feedforward_gain=args.accel_feedforward,
+            accel_speed_kp=args.accel_speed_kp,
+            accel_speed_kd=args.accel_speed_kd,
+            throttle_accel_ms2=args.throttle_accel,
+            brake_decel_ms2=args.brake_decel,
+            accel_deadband_ms2=args.accel_deadband,
+            brake_accel_deadband_ms2=args.brake_accel_deadband,
             speed_deadband_kmh=args.speed_deadband,
             brake_deadband_kmh=args.brake_deadband,
             brake_gain=args.brake_gain,
@@ -329,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
             stanley_cross_track_gain=args.stanley_gain,
             stanley_lateral_damping_gain=args.stanley_lateral_damping,
             stanley_softening_speed_ms=args.stanley_softening,
+            stanley_curvature_feedforward_gain=args.stanley_curvature_feedforward,
             stanley_low_speed_cross_track_scale=args.stanley_low_speed_cross_track_scale,
             stanley_low_speed_max_kmh=args.stanley_low_speed_max_speed,
             stanley_low_speed_min_error_m=args.stanley_low_speed_min_error,
@@ -351,6 +399,14 @@ def main(argv: list[str] | None = None) -> int:
             speed_kp=args.speed_kp,
             speed_ki=args.speed_ki,
             speed_kd=args.speed_kd,
+            longitudinal_controller=args.longitudinal_controller,
+            accel_feedforward_gain=args.accel_feedforward,
+            accel_speed_kp=args.accel_speed_kp,
+            accel_speed_kd=args.accel_speed_kd,
+            throttle_accel_ms2=args.throttle_accel,
+            brake_decel_ms2=args.brake_decel,
+            accel_deadband_ms2=args.accel_deadband,
+            brake_accel_deadband_ms2=args.brake_accel_deadband,
             speed_deadband_kmh=args.speed_deadband,
             brake_deadband_kmh=args.brake_deadband,
             brake_gain=args.brake_gain,
@@ -416,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
             stanley_cross_track_gain=args.stanley_gain,
             stanley_lateral_damping_gain=args.stanley_lateral_damping,
             stanley_softening_speed_ms=args.stanley_softening,
+            stanley_curvature_feedforward_gain=args.stanley_curvature_feedforward,
             stanley_low_speed_cross_track_scale=args.stanley_low_speed_cross_track_scale,
             stanley_low_speed_max_kmh=args.stanley_low_speed_max_speed,
             stanley_low_speed_min_error_m=args.stanley_low_speed_min_error,
@@ -438,6 +495,14 @@ def main(argv: list[str] | None = None) -> int:
             speed_kp=args.speed_kp,
             speed_ki=args.speed_ki,
             speed_kd=args.speed_kd,
+            longitudinal_controller=args.longitudinal_controller,
+            accel_feedforward_gain=args.accel_feedforward,
+            accel_speed_kp=args.accel_speed_kp,
+            accel_speed_kd=args.accel_speed_kd,
+            throttle_accel_ms2=args.throttle_accel,
+            brake_decel_ms2=args.brake_decel,
+            accel_deadband_ms2=args.accel_deadband,
+            brake_accel_deadband_ms2=args.brake_accel_deadband,
             speed_deadband_kmh=args.speed_deadband,
             brake_deadband_kmh=args.brake_deadband,
             brake_gain=args.brake_gain,
@@ -527,6 +592,22 @@ def main(argv: list[str] | None = None) -> int:
         count = cap_speed_profile(args.route, args.reference_route, args.output, ranges=_parse_index_ranges(args.range))
         print(f"Wrote speed-capped route with {count} points: {args.output}")
         return 0
+    if args.command == "generate-speed-profile":
+        count = generate_physics_speed_profile(
+            args.route,
+            args.output,
+            lateral_accel_ms2=args.lat_accel,
+            lateral_accel_percentile=args.lat_percentile,
+            lateral_accel_scale=args.lat_scale,
+            brake_accel_ms2=args.brake_accel,
+            accel_ms2=args.accel,
+            min_speed_kmh=args.min_speed,
+            max_speed_kmh=args.max_speed,
+            curvature_epsilon=args.curvature_epsilon,
+            smooth_radius=args.smooth_radius,
+        )
+        print(f"Wrote physics speed profile with {count} points: {args.output}")
+        return 0
     if args.command == "analyze-route":
         return analyze_route(args)
     if args.command == "analyze-log":
@@ -543,6 +624,7 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--stanley-gain", type=float, default=1.10, help="Stanley cross-track steering gain")
     parser.add_argument("--stanley-lateral-damping", type=float, default=0.35, help="Stanley damping for lateral error rate")
     parser.add_argument("--stanley-softening", type=float, default=9.0, help="Stanley softening speed in m/s")
+    parser.add_argument("--stanley-curvature-feedforward", type=float, default=0.0, help="Scale route-curvature steering feedforward for Stanley; 0 disables")
     parser.add_argument("--stanley-low-speed-cross-track-scale", type=float, default=1.0, help="Scale Stanley cross-track gain below --stanley-low-speed-max-speed when route error is large")
     parser.add_argument("--stanley-low-speed-max-speed", type=float, default=95.0, help="Maximum speed for low-speed Stanley cross-track scaling")
     parser.add_argument("--stanley-low-speed-min-error", type=float, default=0.45, help="Minimum lateral route error for low-speed Stanley cross-track scaling")
@@ -565,6 +647,14 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--speed-kp", type=float, default=0.055, help="Speed PID proportional gain")
     parser.add_argument("--speed-ki", type=float, default=0.006, help="Speed PID integral gain")
     parser.add_argument("--speed-kd", type=float, default=0.012, help="Speed PID derivative gain")
+    parser.add_argument("--longitudinal-controller", choices=("speed-pid", "accel"), default="speed-pid", help="Use legacy speed PID or target-acceleration longitudinal control")
+    parser.add_argument("--accel-feedforward", type=float, default=1.0, help="Scale route target_accel_ms2 in acceleration longitudinal control")
+    parser.add_argument("--accel-speed-kp", type=float, default=0.45, help="Acceleration-control speed error gain in m/s^2 per m/s")
+    parser.add_argument("--accel-speed-kd", type=float, default=0.04, help="Acceleration-control speed error derivative gain")
+    parser.add_argument("--throttle-accel", type=float, default=5.5, help="Acceleration mapped to full throttle in m/s^2")
+    parser.add_argument("--brake-decel", type=float, default=11.0, help="Deceleration mapped to full brake in m/s^2")
+    parser.add_argument("--accel-deadband", type=float, default=0.20, help="Positive acceleration deadband before throttle")
+    parser.add_argument("--brake-accel-deadband", type=float, default=0.30, help="Negative acceleration deadband before brake")
     parser.add_argument("--speed-deadband", type=float, default=1.5, help="Coast when target/current speed differ by less than this km/h")
     parser.add_argument("--brake-deadband", type=float, default=2.0, help="Do not brake until overspeed exceeds this km/h")
     parser.add_argument("--brake-gain", type=float, default=0.08, help="Brake command per km/h of overspeed beyond the brake deadband")
@@ -888,12 +978,14 @@ def _run_drive_auto_recover(args: argparse.Namespace) -> int:
         stanley_cross_track_gain=args.stanley_gain,
         stanley_lateral_damping_gain=args.stanley_lateral_damping,
         stanley_softening_speed_ms=args.stanley_softening,
+        stanley_curvature_feedforward_gain=args.stanley_curvature_feedforward,
         stanley_low_speed_cross_track_scale=args.stanley_low_speed_cross_track_scale,
         stanley_low_speed_max_kmh=args.stanley_low_speed_max_speed,
         stanley_low_speed_min_error_m=args.stanley_low_speed_min_error,
         speed_lookahead_min_m=args.speed_lookahead_min,
         speed_lookahead_max_m=min(args.speed_lookahead_max, 16.0),
         speed_lookahead_gain=min(args.speed_lookahead_gain, 0.05),
+        longitudinal_controller="speed-pid",
         speed_deadband_kmh=args.speed_deadband,
         brake_deadband_kmh=args.brake_deadband,
         full_gas_error_kmh=0.0,

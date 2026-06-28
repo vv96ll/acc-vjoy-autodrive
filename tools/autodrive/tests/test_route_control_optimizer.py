@@ -36,8 +36,15 @@ from acc_autodrive.cli import (
 )
 from acc_autodrive.control import RouteFollower
 from acc_autodrive.models import ControlCommand, DriveConfig, TelemetryFrame
-from acc_autodrive.optimizer import cap_speed_profile, optimize_lap_profile, optimize_line, optimize_stability, transfer_speed_profile
-from acc_autodrive.route import Route, RoutePoint
+from acc_autodrive.optimizer import (
+    cap_speed_profile,
+    generate_physics_speed_profile,
+    optimize_lap_profile,
+    optimize_line,
+    optimize_stability,
+    transfer_speed_profile,
+)
+from acc_autodrive.route import Route, RoutePoint, preprocess_route
 
 
 def frame(x: float, z: float, speed: float = 40.0, heading: float = 0.0, gear: int = 3) -> TelemetryFrame:
@@ -109,6 +116,29 @@ def route_with_speed_profile(speeds: list[float]) -> Route:
     return Route(points)
 
 
+def route_from_xz(coords: list[tuple[float, float]], speed_kmh: float = 120.0) -> Route:
+    points = []
+    distance_m = 0.0
+    for idx, (x, z) in enumerate(coords):
+        if idx > 0:
+            prev_x, prev_z = coords[idx - 1]
+            distance_m += math.hypot(x - prev_x, z - prev_z)
+        points.append(RoutePoint(idx, distance_m, x, 0.0, z, 0.0, speed_kmh, 3, 5000, idx / len(coords), 0))
+    return Route(points)
+
+
+def route_with_quarter_turn(speed_kmh: float = 150.0) -> Route:
+    coords = [(float(i * 2), 0.0) for i in range(20)]
+    radius = 20.0
+    center_x = 38.0
+    center_z = 20.0
+    for step in range(1, 21):
+        angle = -math.pi / 2.0 + step * (math.pi / 2.0) / 20.0
+        coords.append((center_x + radius * math.cos(angle), center_z + radius * math.sin(angle)))
+    coords.extend((58.0, float(20 + i * 2)) for i in range(1, 20))
+    return route_from_xz(coords, speed_kmh)
+
+
 class RouteControlOptimizerTests(unittest.TestCase):
     def test_route_save_load_and_nearest(self) -> None:
         route = sample_route()
@@ -119,6 +149,34 @@ class RouteControlOptimizerTests(unittest.TestCase):
         match = loaded.nearest(10.2, 1.0)
         self.assertEqual(match.index, 5)
         self.assertLess(match.distance_m, 1.1)
+
+    def test_route_save_load_preserves_optional_geometry_fields(self) -> None:
+        route = Route(
+            [
+                RoutePoint(0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 2, 3000, 0.0, 0, curvature=0.0123, target_accel_ms2=-1.5),
+                RoutePoint(1, 2.0, 2.0, 0.0, 0.0, 0.0, 55.0, 2, 3200, 0.5, 0, curvature=0.0456, target_accel_ms2=0.8),
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "route.csv"
+            Route.save(path, route.points)
+            loaded = Route.load(path)
+
+        self.assertAlmostEqual(loaded.points[0].curvature, 0.0123)
+        self.assertAlmostEqual(loaded.points[1].target_accel_ms2, 0.8)
+
+    def test_preprocess_route_resamples_and_computes_curvature(self) -> None:
+        route = route_with_quarter_turn(speed_kmh=120.0)
+
+        processed = preprocess_route(route, spacing_m=1.0, smooth_radius_m=0.0, smooth_speed_radius_m=0.0)
+        segment_lengths = [
+            math.hypot(processed[idx + 1].x - processed[idx].x, processed[idx + 1].z - processed[idx].z)
+            for idx in range(len(processed) - 1)
+        ]
+
+        self.assertGreater(len(processed), len(route.points))
+        self.assertLess(max(segment_lengths), 1.25)
+        self.assertGreater(max(abs(point.curvature) for point in processed), 0.01)
 
     def test_nearest_uses_segment_projection(self) -> None:
         route = sample_route()
@@ -310,6 +368,29 @@ class RouteControlOptimizerTests(unittest.TestCase):
         self.assertLess(worsening, steady)
         self.assertGreater(recovering, steady)
 
+    def test_stanley_curvature_feedforward_is_optional(self) -> None:
+        route = Route(
+            [
+                RoutePoint(i, float(i * 2), float(i * 2), 0.0, 0.0, 0.0, 70.0, 3, 5000, i / 20, 0, curvature=0.04)
+                for i in range(20)
+            ]
+        )
+        current = frame(2.0, 0.0, speed=70.0, heading=-math.pi / 2.0)
+
+        baseline = RouteFollower(route, DriveConfig())._stanley_steer(
+            current,
+            route_index=1,
+            lateral_error=0.0,
+            lateral_rate_m_s=0.0,
+        )
+        with_feedforward = RouteFollower(
+            route,
+            DriveConfig(stanley_curvature_feedforward_gain=1.0),
+        )._stanley_steer(current, route_index=1, lateral_error=0.0, lateral_rate_m_s=0.0)
+
+        self.assertAlmostEqual(baseline, 0.0, delta=0.01)
+        self.assertNotAlmostEqual(with_feedforward, baseline, delta=0.01)
+
     def test_low_speed_stanley_scale_strengthens_large_error_correction(self) -> None:
         route = sample_route()
         current = frame(2.0, 1.0, speed=65.0, heading=-math.pi / 2.0)
@@ -477,6 +558,52 @@ class RouteControlOptimizerTests(unittest.TestCase):
         command, _match = follower.compute(frame(2.0, 0.0, speed=44.0, heading=-math.pi / 2.0), dt=0.1)
 
         self.assertEqual(command.gas, 0.0)
+        self.assertEqual(command.brake, 0.0)
+
+    def test_accel_longitudinal_controller_uses_negative_target_accel(self) -> None:
+        points = [
+            RoutePoint(i, float(i * 2), float(i * 2), 0.0, 0.0, 0.0, 100.0, 4, 6000, i / 20, 0, target_accel_ms2=-5.0)
+            for i in range(20)
+        ]
+        follower = RouteFollower(
+            Route(points),
+            DriveConfig(
+                longitudinal_controller="accel",
+                max_brake=1.0,
+                accel_speed_kp=0.0,
+                accel_speed_kd=0.0,
+                brake_decel_ms2=10.0,
+                brake_rise_rate_per_s=20.0,
+            ),
+        )
+        follower.state.capture_mode = False
+
+        command, _match = follower.compute(frame(2.0, 0.0, speed=100.0, heading=-math.pi / 2.0), dt=0.1)
+
+        self.assertEqual(command.gas, 0.0)
+        self.assertAlmostEqual(command.brake, 0.5, delta=0.01)
+
+    def test_accel_longitudinal_controller_uses_positive_target_accel(self) -> None:
+        points = [
+            RoutePoint(i, float(i * 2), float(i * 2), 0.0, 0.0, 0.0, 100.0, 4, 6000, i / 20, 0, target_accel_ms2=3.0)
+            for i in range(20)
+        ]
+        follower = RouteFollower(
+            Route(points),
+            DriveConfig(
+                longitudinal_controller="accel",
+                max_gas=1.0,
+                accel_speed_kp=0.0,
+                accel_speed_kd=0.0,
+                throttle_accel_ms2=6.0,
+                gas_rise_rate_per_s=20.0,
+            ),
+        )
+        follower.state.capture_mode = False
+
+        command, _match = follower.compute(frame(2.0, 0.0, speed=100.0, heading=-math.pi / 2.0), dt=0.1)
+
+        self.assertAlmostEqual(command.gas, 0.5, delta=0.01)
         self.assertEqual(command.brake, 0.0)
 
     def test_full_gas_error_forces_max_gas_when_well_below_target(self) -> None:
@@ -824,6 +951,31 @@ class RouteControlOptimizerTests(unittest.TestCase):
         self.assertEqual(output.points[2].speed_kmh, 110.0)
         self.assertEqual(output.points[3].speed_kmh, 160.0)
         self.assertEqual(output.points[2].x, route.points[2].x)
+
+    def test_generate_physics_speed_profile_limits_curved_segments(self) -> None:
+        route = Route(preprocess_route(route_with_quarter_turn(speed_kmh=160.0), spacing_m=1.0))
+        with tempfile.TemporaryDirectory() as tmp:
+            route_path = Path(tmp) / "route.csv"
+            output_path = Path(tmp) / "profile.csv"
+            Route.save(route_path, route.points)
+            count = generate_physics_speed_profile(
+                route_path,
+                output_path,
+                lateral_accel_ms2=8.0,
+                brake_accel_ms2=6.0,
+                accel_ms2=3.0,
+                min_speed_kmh=30.0,
+                max_speed_kmh=160.0,
+                smooth_radius=0,
+            )
+            output = Route.load(output_path)
+
+        corner_index = max(range(len(output.points)), key=lambda idx: abs(output.points[idx].curvature))
+        straight_index = min(range(len(output.points)), key=lambda idx: abs(output.points[idx].curvature))
+        self.assertEqual(count, len(route.points))
+        self.assertLess(output.points[corner_index].speed_kmh, output.points[straight_index].speed_kmh)
+        self.assertLessEqual(max(point.speed_kmh for point in output.points), 160.0)
+        self.assertNotEqual(output.points[corner_index].target_accel_ms2, 0.0)
 
     def test_lap_optimizer_updates_line_and_speed_profile(self) -> None:
         route = sample_route()

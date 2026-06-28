@@ -49,6 +49,7 @@ class DriveState:
     last_brake: float = 0.0
     steer_flip_score: float = 0.0
     recovery_until_ts: float = 0.0
+    last_accel_speed_error_ms: float | None = None
 
 
 class RouteFollower:
@@ -121,9 +122,17 @@ class RouteFollower:
         if not self.state.capture_mode and not recovery_active:
             target_speed = self._exit_throttle_target(match.index, target_speed)
         speed_error = target_speed - frame.speed_kmh
-        pid_out = self.speed_pid.update(speed_error, dt)
-        gas = 0.0 if abs(speed_error) <= self.config.speed_deadband_kmh else max(0.0, min(self.config.max_gas, pid_out))
-        brake = 0.0
+        if self.config.longitudinal_controller == "accel":
+            gas, brake = self._accel_control_pedals(
+                target_accel_ms2=match.point.target_accel_ms2,
+                target_speed_kmh=target_speed,
+                speed_kmh=frame.speed_kmh,
+                dt=dt,
+            )
+        else:
+            pid_out = self.speed_pid.update(speed_error, dt)
+            gas = 0.0 if abs(speed_error) <= self.config.speed_deadband_kmh else max(0.0, min(self.config.max_gas, pid_out))
+            brake = 0.0
         if low_speed_capture:
             gas = min(gas, self.config.capture_max_gas)
         if speed_error < -self.config.brake_deadband_kmh:
@@ -363,6 +372,34 @@ class RouteFollower:
             target = min(target, self.config.target_speed_cap_kmh)
         return target
 
+    def _accel_control_pedals(
+        self,
+        *,
+        target_accel_ms2: float,
+        target_speed_kmh: float,
+        speed_kmh: float,
+        dt: float,
+    ) -> tuple[float, float]:
+        error_ms = (target_speed_kmh - speed_kmh) / 3.6
+        if self.state.last_accel_speed_error_ms is None:
+            derivative = 0.0
+        else:
+            derivative = (error_ms - self.state.last_accel_speed_error_ms) / max(1e-3, dt)
+        self.state.last_accel_speed_error_ms = error_ms
+
+        a_cmd = (
+            target_accel_ms2 * self.config.accel_feedforward_gain
+            + self.config.accel_speed_kp * error_ms
+            + self.config.accel_speed_kd * derivative
+        )
+        if a_cmd > self.config.accel_deadband_ms2:
+            throttle = a_cmd / max(0.1, self.config.throttle_accel_ms2)
+            return max(0.0, min(self.config.max_gas, throttle)), 0.0
+        if a_cmd < -self.config.brake_accel_deadband_ms2:
+            brake = -a_cmd / max(0.1, self.config.brake_decel_ms2)
+            return 0.0, max(0.0, min(self.config.max_brake, brake))
+        return 0.0, 0.0
+
     def _exit_throttle_target(self, route_index: int, target_speed_kmh: float) -> float:
         if self.config.exit_throttle_lookahead_m <= 0.0:
             return target_speed_kmh
@@ -486,7 +523,13 @@ class RouteFollower:
             lateral_damping_gain * lateral_rate_m_s,
             speed_ms + max(0.1, self.config.stanley_softening_speed_ms),
         )
-        steering_angle = heading_error - cross_track
+        curvature_ff = 0.0
+        if self.config.stanley_curvature_feedforward_gain != 0.0:
+            curvature_ff = (
+                math.atan(self.config.wheelbase_m * self.route.curvature_at(route_index))
+                * self.config.stanley_curvature_feedforward_gain
+            )
+        steering_angle = curvature_ff + heading_error - cross_track
         return steering_angle / math.radians(35.0)
 
     def _shift_decision(self, frame: TelemetryFrame, target_gear: int | None = None) -> tuple[bool, bool]:

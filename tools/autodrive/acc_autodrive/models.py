@@ -55,6 +55,8 @@ class RoutePoint:
     rpm: int
     normalized_car_position: float
     lap: int
+    curvature: float = 0.0
+    target_accel_ms2: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -119,6 +121,14 @@ class DriveConfig:
     speed_kp: float = 0.055
     speed_ki: float = 0.006
     speed_kd: float = 0.012
+    longitudinal_controller: str = "speed-pid"
+    accel_feedforward_gain: float = 1.0
+    accel_speed_kp: float = 0.45
+    accel_speed_kd: float = 0.04
+    throttle_accel_ms2: float = 5.5
+    brake_decel_ms2: float = 11.0
+    accel_deadband_ms2: float = 0.20
+    brake_accel_deadband_ms2: float = 0.30
     speed_deadband_kmh: float = 1.5
     brake_deadband_kmh: float = 2.0
     brake_gain: float = 0.08
@@ -131,6 +141,7 @@ class DriveConfig:
     stanley_cross_track_gain: float = 1.10
     stanley_lateral_damping_gain: float = 0.35
     stanley_softening_speed_ms: float = 9.0
+    stanley_curvature_feedforward_gain: float = 0.0
     stanley_low_speed_cross_track_scale: float = 1.0
     stanley_low_speed_max_kmh: float = 95.0
     stanley_low_speed_min_error_m: float = 0.45

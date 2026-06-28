@@ -1,0 +1,219 @@
+﻿2026-06-27 14:53:16.862   Log opened. (Time zone: UTC+08:00)
+2026-06-27 14:53:16.862   Setup version: Inno Setup version 6.2.2
+2026-06-27 14:53:16.862   Original Setup EXE: D:\work\acc\tools\vjoy\vJoySetup_v2.2.2.0_Win10_Win11.exe
+2026-06-27 14:53:16.862   Setup command line: /SL5="$8E031A,4410908,1043456,D:\work\acc\tools\vjoy\vJoySetup_v2.2.2.0_Win10_Win11.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="D:\work\acc\tools\vjoy\vjoy-install.log"
+2026-06-27 14:53:16.862   Compatibility mode: Yes (DetectorsAppHealth Installer)
+2026-06-27 14:53:16.862   Windows version: 10.0.26200  (NT platform: Yes)
+2026-06-27 14:53:16.862   64-bit Windows: Yes
+2026-06-27 14:53:16.862   Processor architecture: x64
+2026-06-27 14:53:16.868   User privileges: Administrative
+2026-06-27 14:53:16.870   Administrative install mode: Yes
+2026-06-27 14:53:16.870   Install mode root key: HKEY_LOCAL_MACHINE
+2026-06-27 14:53:16.870   64-bit install mode: Yes
+2026-06-27 14:53:16.873   Created temporary directory: C:\Users\vv96\AppData\Local\Temp\is-0H3MI.tmp
+2026-06-27 14:53:16.881   -- DLL function import --
+2026-06-27 14:53:16.881   Function name: ExitProcess
+2026-06-27 14:53:16.881   DLL name: kernel32.dll
+2026-06-27 14:53:16.881   Dest DLL name: kernel32.dll
+2026-06-27 14:53:16.881   Importing the DLL function.
+2026-06-27 14:53:16.881   Successfully imported the DLL function. Delay loaded? No
+2026-06-27 14:53:16.881   InitializeSetup()
+2026-06-27 14:53:16.881   GetCommandlineParam(): Flag: ph2 not found
+2026-06-27 14:53:16.881   InitializeSetup() - Value of Ph2 Flag = 
+2026-06-27 14:53:16.989   Extracting temporary file: C:\Users\vv96\AppData\Local\Temp\is-0H3MI.tmp\driver_signing_notice.bmp
+2026-06-27 14:53:17.004    PrepareToInstall()
+2026-06-27 14:53:17.005   Found 19 files to register with RestartManager.
+2026-06-27 14:53:17.005   Calling RestartManager's RmGetList.
+2026-06-27 14:53:17.010   RmGetList finished successfully.
+2026-06-27 14:53:17.012   RestartManager found no applications using one of our files.
+2026-06-27 14:53:17.014   CurStepChanged(ssInstall)
+2026-06-27 14:53:17.014   Starting the installation process.
+2026-06-27 14:53:17.017   Creating directory: C:\Program Files\vJoy
+2026-06-27 14:53:17.018   Directory for uninstall files: C:\Program Files\vJoy
+2026-06-27 14:53:17.018   Creating new uninstall log: C:\Program Files\vJoy\unins000.dat
+2026-06-27 14:53:17.019   -- File entry --
+2026-06-27 14:53:17.019   Dest filename: C:\Program Files\vJoy\unins000.exe
+2026-06-27 14:53:17.019   Non-default bitness: 32-bit
+2026-06-27 14:53:17.026   Time stamp of our file: 2026-06-27 14:53:16.626
+2026-06-27 14:53:17.026   Installing the file.
+2026-06-27 14:53:17.038   Successfully installed the file.
+2026-06-27 14:53:17.038   -- File entry --
+2026-06-27 14:53:17.038   Dest filename: C:\Program Files\vJoy\hidkmdf.sys
+2026-06-27 14:53:17.039   Time stamp of our file: 2023-12-18 13:54:10.000
+2026-06-27 14:53:17.039   Installing the file.
+2026-06-27 14:53:17.040   Successfully installed the file.
+2026-06-27 14:53:17.040   -- File entry --
+2026-06-27 14:53:17.040   Dest filename: C:\Program Files\vJoy\vjoy.cat
+2026-06-27 14:53:17.040   Time stamp of our file: 2023-12-18 13:54:10.000
+2026-06-27 14:53:17.040   Installing the file.
+2026-06-27 14:53:17.040   Successfully installed the file.
+2026-06-27 14:53:17.040   -- File entry --
+2026-06-27 14:53:17.042   Dest filename: C:\Program Files\vJoy\vjoy.inf
+2026-06-27 14:53:17.042   Time stamp of our file: 2023-12-18 13:54:10.000
+2026-06-27 14:53:17.042   Installing the file.
+2026-06-27 14:53:17.042   Successfully installed the file.
+2026-06-27 14:53:17.042   -- File entry --
+2026-06-27 14:53:17.042   Dest filename: C:\Program Files\vJoy\vJoy.sys
+2026-06-27 14:53:17.042   Time stamp of our file: 2023-12-18 13:54:10.000
+2026-06-27 14:53:17.042   Installing the file.
+2026-06-27 14:53:17.044   Successfully installed the file.
+2026-06-27 14:53:17.044   -- File entry --
+2026-06-27 14:53:17.044   Dest filename: C:\Program Files\vJoy\x64\LBIndustrialCtrls.dll
+2026-06-27 14:53:17.044   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.044   Installing the file.
+2026-06-27 14:53:17.044   Creating directory: C:\Program Files\vJoy\x64
+2026-06-27 14:53:17.047   Successfully installed the file.
+2026-06-27 14:53:17.047   -- File entry --
+2026-06-27 14:53:17.047   Dest filename: C:\Program Files\vJoy\x64\vJoyInstall.dll
+2026-06-27 14:53:17.047   Time stamp of our file: 2023-12-14 15:19:22.000
+2026-06-27 14:53:17.047   Installing the file.
+2026-06-27 14:53:17.057   Successfully installed the file.
+2026-06-27 14:53:17.057   -- File entry --
+2026-06-27 14:53:17.057   Dest filename: C:\Program Files\vJoy\x64\vJoyInterface.dll
+2026-06-27 14:53:17.058   Time stamp of our file: 2023-12-19 08:08:10.000
+2026-06-27 14:53:17.058   Installing the file.
+2026-06-27 14:53:17.067   Successfully installed the file.
+2026-06-27 14:53:17.067   -- File entry --
+2026-06-27 14:53:17.067   Dest filename: C:\Program Files\vJoy\x64\vJoyInterfaceWrap.dll
+2026-06-27 14:53:17.067   Time stamp of our file: 2023-12-19 08:08:14.000
+2026-06-27 14:53:17.067   Installing the file.
+2026-06-27 14:53:17.068   Successfully installed the file.
+2026-06-27 14:53:17.068   -- File entry --
+2026-06-27 14:53:17.068   Dest filename: C:\Program Files\vJoy\x64\mfc140u.dll
+2026-06-27 14:53:17.068   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.068   Installing the file.
+2026-06-27 14:53:17.168   Successfully installed the file.
+2026-06-27 14:53:17.168   -- File entry --
+2026-06-27 14:53:17.168   Dest filename: C:\Program Files\vJoy\x64\msvcp140.dll
+2026-06-27 14:53:17.168   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.168   Installing the file.
+2026-06-27 14:53:17.176   Successfully installed the file.
+2026-06-27 14:53:17.176   -- File entry --
+2026-06-27 14:53:17.176   Dest filename: C:\Program Files\vJoy\x64\msvcp140_1.dll
+2026-06-27 14:53:17.176   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.176   Installing the file.
+2026-06-27 14:53:17.177   Successfully installed the file.
+2026-06-27 14:53:17.177   -- File entry --
+2026-06-27 14:53:17.177   Dest filename: C:\Program Files\vJoy\x64\vcruntime140.dll
+2026-06-27 14:53:17.177   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.177   Installing the file.
+2026-06-27 14:53:17.179   Successfully installed the file.
+2026-06-27 14:53:17.179   -- File entry --
+2026-06-27 14:53:17.179   Dest filename: C:\Program Files\vJoy\x64\vGenInterface.dll
+2026-06-27 14:53:17.179   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.179   Installing the file.
+2026-06-27 14:53:17.187   Successfully installed the file.
+2026-06-27 14:53:17.187   -- File entry --
+2026-06-27 14:53:17.187   Dest filename: C:\Program Files\vJoy\x64\vJoyMonitor.dll
+2026-06-27 14:53:17.187   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.187   Installing the file.
+2026-06-27 14:53:17.188   Successfully installed the file.
+2026-06-27 14:53:17.188   -- File entry --
+2026-06-27 14:53:17.188   Dest filename: C:\Program Files\vJoy\vJoyInstall.exe
+2026-06-27 14:53:17.188   Time stamp of our file: 2023-12-14 15:19:26.000
+2026-06-27 14:53:17.188   Installing the file.
+2026-06-27 14:53:17.194   Successfully installed the file.
+2026-06-27 14:53:17.194   -- File entry --
+2026-06-27 14:53:17.194   Dest filename: C:\Program Files\vJoy\x64\vJoyConf.exe
+2026-06-27 14:53:17.194   Time stamp of our file: 2023-12-14 15:26:56.000
+2026-06-27 14:53:17.194   Installing the file.
+2026-06-27 14:53:17.204   Successfully installed the file.
+2026-06-27 14:53:17.204   -- File entry --
+2026-06-27 14:53:17.204   Dest filename: C:\Program Files\vJoy\x64\vJoyConfig.exe
+2026-06-27 14:53:17.204   Time stamp of our file: 2023-12-14 15:19:26.000
+2026-06-27 14:53:17.204   Installing the file.
+2026-06-27 14:53:17.206   Successfully installed the file.
+2026-06-27 14:53:17.206   -- File entry --
+2026-06-27 14:53:17.206   Dest filename: C:\Program Files\vJoy\x64\vJoyFeeder.exe
+2026-06-27 14:53:17.206   Time stamp of our file: 2023-12-14 15:27:00.000
+2026-06-27 14:53:17.206   Installing the file.
+2026-06-27 14:53:17.209   Successfully installed the file.
+2026-06-27 14:53:17.210   -- File entry --
+2026-06-27 14:53:17.210   Dest filename: C:\Program Files\vJoy\x64\LBIndustrialCtrls.dll
+2026-06-27 14:53:17.210   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.210   Dest file exists.
+2026-06-27 14:53:17.210   Time stamp of existing file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.210   Version of our file: 1.0.0.0
+2026-06-27 14:53:17.260   Version of existing file: 1.0.0.0
+2026-06-27 14:53:17.260   Same version. Skipping.
+2026-06-27 14:53:17.260   -- File entry --
+2026-06-27 14:53:17.260   Dest filename: C:\Program Files\vJoy\x64\JoyMonitor.exe
+2026-06-27 14:53:17.260   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.260   Installing the file.
+2026-06-27 14:53:17.264   Successfully installed the file.
+2026-06-27 14:53:17.264   -- File entry --
+2026-06-27 14:53:17.264   Dest filename: C:\Program Files\vJoy\x64\msvcp120.dll
+2026-06-27 14:53:17.264   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.264   Installing the file.
+2026-06-27 14:53:17.272   Successfully installed the file.
+2026-06-27 14:53:17.272   -- File entry --
+2026-06-27 14:53:17.272   Dest filename: C:\Program Files\vJoy\x64\msvcr120.dll
+2026-06-27 14:53:17.272   Time stamp of our file: 2023-12-14 11:15:26.000
+2026-06-27 14:53:17.272   Installing the file.
+2026-06-27 14:53:17.288   Successfully installed the file.
+2026-06-27 14:53:17.288   -- File entry --
+2026-06-27 14:53:17.288   Dest filename: C:\Program Files\vJoy\x64\vJoyList.exe
+2026-06-27 14:53:17.288   Time stamp of our file: 2023-12-14 15:26:50.000
+2026-06-27 14:53:17.288   Installing the file.
+2026-06-27 14:53:17.291   Successfully installed the file.
+2026-06-27 14:53:17.291   -- Icon entry --
+2026-06-27 14:53:17.291   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\vJoy\Uninstall vJoy.lnk
+2026-06-27 14:53:17.291   Creating directory: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\vJoy
+2026-06-27 14:53:17.297   Creating the icon.
+2026-06-27 14:53:17.400   Successfully created the icon.
+2026-06-27 14:53:17.404   -- Icon entry --
+2026-06-27 14:53:17.404   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\vJoy\Monitor vJoy.lnk
+2026-06-27 14:53:17.405   Creating the icon.
+2026-06-27 14:53:17.422   Successfully created the icon.
+2026-06-27 14:53:17.424   -- Icon entry --
+2026-06-27 14:53:17.424   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\vJoy\Configure vJoy.lnk
+2026-06-27 14:53:17.425   Creating the icon.
+2026-06-27 14:53:17.448   Successfully created the icon.
+2026-06-27 14:53:17.452   -- Icon entry --
+2026-06-27 14:53:17.452   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\vJoy\vJoy Feeder (Demo).lnk
+2026-06-27 14:53:17.452   Creating the icon.
+2026-06-27 14:53:17.636   Successfully created the icon.
+2026-06-27 14:53:17.639   -- Icon entry --
+2026-06-27 14:53:17.639   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\vJoy\vJoy Device List.lnk
+2026-06-27 14:53:17.639   Creating the icon.
+2026-06-27 14:53:17.655   Successfully created the icon.
+2026-06-27 14:53:17.660   -- Icon entry --
+2026-06-27 14:53:17.660   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\vJoy\vJoy Home.url
+2026-06-27 14:53:17.660   Creating the icon.
+2026-06-27 14:53:17.660   Successfully created the icon.
+2026-06-27 14:53:17.664   -- Icon entry --
+2026-06-27 14:53:17.664   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\vJoy\vJoy SDK.url
+2026-06-27 14:53:17.664   Creating the icon.
+2026-06-27 14:53:17.664   Successfully created the icon.
+2026-06-27 14:53:17.668   -- Registry entry --
+2026-06-27 14:53:17.668   Key: HKEY_CURRENT_USER\System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_1234&PID_BEAD
+2026-06-27 14:53:17.668   Value name: OEMName
+2026-06-27 14:53:17.668   Key of value to delete does not exist.
+2026-06-27 14:53:17.668   -- Registry entry --
+2026-06-27 14:53:17.668   Key: HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_1234&PID_BEAD
+2026-06-27 14:53:17.668   Value name: OEMName
+2026-06-27 14:53:17.668   Key of value to delete does not exist.
+2026-06-27 14:53:17.668   NeedRestart() - Start
+2026-06-27 14:53:17.668   InitFromRegistry() - Start
+2026-06-27 14:53:17.668   GetCommandlineParam(): Flag: initreg not found
+2026-06-27 14:53:17.668   InitFromRegistry() - using the default registry file: vJoyInit.reg
+2026-06-27 14:53:17.668   InitFromRegistry(): Default optional registry FileD:\work\acc\tools\vjoy\vJoyInit.reg not found, continue without it
+2026-06-27 14:53:17.668   Exec_vJoyInstall() - Start
+2026-06-27 14:53:23.852   vJoyInstall.exe Was executed. Result code: -8
+2026-06-27 14:53:23.852   vJoyInstall.exe reported that it needs reboot
+2026-06-27 14:53:23.852   PreparePh2() - Start
+2026-06-27 14:53:23.852   Will restart because NeedRestart returned True.
+2026-06-27 14:53:23.852   Saving uninstall information.
+2026-06-27 14:53:23.852   Creating new uninstall key: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E31F76F-74C3-47F1-9550-E041EEDC5FBB}_is1
+2026-06-27 14:53:23.852   Writing uninstall key values.
+2026-06-27 14:53:23.853   Detected previous non administrative install? No
+2026-06-27 14:53:23.853   Detected previous administrative 32-bit install? No
+2026-06-27 14:53:23.857   Installation process succeeded.
+2026-06-27 14:53:23.857   Need to restart Windows? Yes
+2026-06-27 14:53:23.857   Will not restart Windows automatically.
+2026-06-27 14:53:23.857   Deinitializing Setup.
+2026-06-27 14:53:23.857   RegWriteOrigTestMode(): UninstKeyVjoy=Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E31F76F-74C3-47F1-9550-E041EEDC5FBB}_is1\OrigTestMode
+2026-06-27 14:53:23.857   Set the Value because it does not exist
+2026-06-27 14:53:23.857   RegWriteDllFolderLocation(): UninstKeyVjoy=Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E31F76F-74C3-47F1-9550-E041EEDC5FBB}_is1\DllX86Location
+2026-06-27 14:53:23.858   RegWriteDllFolderLocation(): UninstKeyVjoy=Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E31F76F-74C3-47F1-9550-E041EEDC5FBB}_is1\DllX64Location
+2026-06-27 14:53:23.864   Log closed.

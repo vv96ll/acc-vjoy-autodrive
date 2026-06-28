@@ -1,0 +1,22 @@
+{
+  "car": "ferrari_296_gt3",
+  "exit_code": 0,
+  "gear": 2,
+  "heading_error_deg": 0.883259052407508,
+  "is_valid_lap": true,
+  "lateral_error_m": -0.21016288182707712,
+  "log": "D:\\work\\acc\\data\\logs\\monza_valid_flying_lap_v76_v75b_manualspeed_two_wraps.recover.jsonl",
+  "result": "recover:ready",
+  "reverse_attempted": false,
+  "reverse_attempts": 0,
+  "route_error_m": 0.21016288182709672,
+  "route_index": 65,
+  "rpm": 3027,
+  "speed_kmh": 0.001154635683633387,
+  "success": true,
+  "track": "monza",
+  "ts": 1782640434.1537254,
+  "x": -369.3728942871094,
+  "y": -9.449224472045898,
+  "z": 325.65093994140625
+}

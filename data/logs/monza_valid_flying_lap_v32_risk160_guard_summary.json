@@ -1,0 +1,23 @@
+{
+  "route": "D:\\work\\acc\\data\\routes\\monza_valid_flying_lap_v32_v31_risk160_guard.csv",
+  "log": "D:\\work\\acc\\data\\logs\\monza_valid_flying_lap_v32_risk160_guard_two_wraps.jsonl",
+  "recovery_log": "D:\\work\\acc\\data\\logs\\monza_valid_flying_lap_v32_risk160_guard_two_wraps.recover.jsonl",
+  "accepted_as": "stable_valid_baseline_v32",
+  "lap": "wrap1->wrap2",
+  "actual_lap_s": 126.55,
+  "target_lap_s": 119.71,
+  "avg_speed_kmh": 164.2,
+  "avg_route_error_m": 0.477,
+  "max_route_error_m": 1.259,
+  "max_route_error_index": 755,
+  "validity_gate_route_error_m": 1.6,
+  "invalid_lap_rows": 0,
+  "invalid_lap_abort_rows": 0,
+  "route_error_abort_rows": 0,
+  "finish_stop": "completed second route wrap and braked to stop on route",
+  "notes": [
+    "v31 rejected after user-visible invalid lap and max route error near 1.77m.",
+    "v32 lowered risk windows 560-735, 735-815, 1780-1970, and 2320-2440, with stricter runtime abort at 1.6m.",
+    "Next optimization should recover time in low-risk bins 1959-2013, 1903-1958, and 672-838 without exceeding 1.3m error."
+  ]
+}

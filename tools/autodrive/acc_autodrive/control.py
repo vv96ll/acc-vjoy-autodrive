@@ -126,6 +126,7 @@ class RouteFollower:
             float(posture["lateral_rate"]),
             steer,
         )
+        steer = self._track_margin_guard_steer(match.point, lateral_error, steer)
         steer = self._lateral_guard_steer(match.index, lateral_error, steer)
         steer = self._stabilize_steer(
             steer,
@@ -162,17 +163,21 @@ class RouteFollower:
             brake = 0.0
         if low_speed_capture:
             gas = min(gas, self.config.capture_max_gas)
-        if speed_error < -self.config.brake_deadband_kmh:
+        use_planner_v2_longitudinal = (
+            self.config.planner_v2_longitudinal and self.config.longitudinal_controller == "accel"
+        )
+        if not use_planner_v2_longitudinal and speed_error < -self.config.brake_deadband_kmh:
             gas = 0.0
             brake = max(0.0, min(self.config.max_brake, -speed_error * self.config.brake_gain))
         if (
-            self.config.full_gas_error_kmh > 0.0
+            not use_planner_v2_longitudinal
+            and self.config.full_gas_error_kmh > 0.0
             and speed_error >= self.config.full_gas_error_kmh
             and not low_speed_capture
             and brake <= 0.0
         ):
             gas = max(gas, self.config.max_gas)
-        if self._should_hold_full_gas(
+        if not use_planner_v2_longitudinal and self._should_hold_full_gas(
             match.index,
             speed_error,
             lateral_error_abs,
@@ -183,7 +188,8 @@ class RouteFollower:
         ):
             gas = max(gas, self.config.max_gas)
         if (
-            lateral_error_abs > self.config.error_slowdown_start_m
+            not use_planner_v2_longitudinal
+            and lateral_error_abs > self.config.error_slowdown_start_m
             and frame.speed_kmh >= self.config.error_throttle_cut_min_speed_kmh
         ):
             throttle_window = max(0.1, self.config.error_throttle_cut_m - self.config.error_slowdown_start_m)
@@ -199,16 +205,24 @@ class RouteFollower:
                 gas_limit = max(gas_limit, min(self.config.max_gas, self.config.error_throttle_min_gas))
             gas = min(gas, gas_limit)
         if (
-            lateral_error_abs > self.config.error_brake_start_m
+            not use_planner_v2_longitudinal
+            and lateral_error_abs > self.config.error_brake_start_m
             and frame.speed_kmh >= self.config.error_brake_min_speed_kmh
         ):
             error_brake = (lateral_error_abs - self.config.error_brake_start_m) * self.config.error_brake_gain
             brake = max(brake, min(self.config.max_brake, error_brake))
             gas = 0.0
-        if self._should_suppress_brake(match.index, lateral_error_abs, speed_error, low_speed_capture, recovery_active):
+        if not use_planner_v2_longitudinal and self._should_suppress_brake(
+            match.index,
+            lateral_error_abs,
+            speed_error,
+            low_speed_capture,
+            recovery_active,
+        ):
             brake = 0.0
             gas = max(gas, min(self.config.max_gas, self.config.no_brake_min_gas))
-        gas = min(gas, self._gas_cap(match.index, low_speed_capture, recovery_active))
+        if not use_planner_v2_longitudinal:
+            gas = min(gas, self._gas_cap(match.index, low_speed_capture, recovery_active))
         gas, brake = self._stabilize_pedals(gas, brake, speed_error, dt)
 
         target_gear = None
@@ -592,6 +606,26 @@ class RouteFollower:
                 correction += min(range_limit, (min_lateral - lateral_error_m) * max(0.0, gain))
             elif lateral_error_m > max_lateral:
                 correction -= min(range_limit, (lateral_error_m - max_lateral) * max(0.0, gain))
+        return max(-self.config.max_steer, min(self.config.max_steer, steer + correction))
+
+    def _track_margin_guard_steer(self, point, lateral_error_m: float, steer: float) -> float:
+        if not self.config.track_margin_guard_enabled:
+            return steer
+        if point.track_left_m <= 0.0 or point.track_right_m <= 0.0:
+            return steer
+        min_margin = max(0.0, self.config.track_margin_min_m)
+        if min_margin <= 0.0:
+            return steer
+
+        left_margin = point.track_left_m - lateral_error_m
+        right_margin = point.track_right_m + lateral_error_m
+        gain = max(0.0, self.config.track_margin_gain)
+        limit = max(0.0, self.config.track_margin_steer_limit)
+        correction = 0.0
+        if left_margin < min_margin:
+            correction -= min(limit, (min_margin - left_margin) * gain)
+        if right_margin < min_margin:
+            correction += min(limit, (min_margin - right_margin) * gain)
         return max(-self.config.max_steer, min(self.config.max_steer, steer + correction))
 
     def _predictive_lateral_guard_steer(

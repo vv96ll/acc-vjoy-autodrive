@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from acc_autodrive.cli import (
+    _apply_control_profile,
     _crossed_start_finish,
     _default_recover_log_path,
     _drive_auto_recover_args,
@@ -46,7 +47,7 @@ from acc_autodrive.optimizer import (
     optimize_stability,
     transfer_speed_profile,
 )
-from acc_autodrive.planning import import_raceline_to_route, load_raceline_csv
+from acc_autodrive.planning import import_raceline_to_route, load_raceline_csv, resample_raceline_to_route
 from acc_autodrive.route import Route, RoutePoint, preprocess_route
 
 
@@ -156,8 +157,40 @@ class RouteControlOptimizerTests(unittest.TestCase):
     def test_route_save_load_preserves_optional_geometry_fields(self) -> None:
         route = Route(
             [
-                RoutePoint(0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 2, 3000, 0.0, 0, curvature=0.0123, target_accel_ms2=-1.5),
-                RoutePoint(1, 2.0, 2.0, 0.0, 0.0, 0.0, 55.0, 2, 3200, 0.5, 0, curvature=0.0456, target_accel_ms2=0.8),
+                RoutePoint(
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    50.0,
+                    2,
+                    3000,
+                    0.0,
+                    0,
+                    curvature=0.0123,
+                    target_accel_ms2=-1.5,
+                    track_left_m=4.5,
+                    track_right_m=5.5,
+                ),
+                RoutePoint(
+                    1,
+                    2.0,
+                    2.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    55.0,
+                    2,
+                    3200,
+                    0.5,
+                    0,
+                    curvature=0.0456,
+                    target_accel_ms2=0.8,
+                    track_left_m=4.0,
+                    track_right_m=6.0,
+                ),
             ]
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -167,6 +200,8 @@ class RouteControlOptimizerTests(unittest.TestCase):
 
         self.assertAlmostEqual(loaded.points[0].curvature, 0.0123)
         self.assertAlmostEqual(loaded.points[1].target_accel_ms2, 0.8)
+        self.assertAlmostEqual(loaded.points[0].track_left_m, 4.5)
+        self.assertAlmostEqual(loaded.points[1].track_right_m, 6.0)
 
     def test_import_raceline_v2_schema_to_route_csv(self) -> None:
         csv_text = "\n".join(
@@ -188,9 +223,34 @@ class RouteControlOptimizerTests(unittest.TestCase):
         self.assertEqual(count, 3)
         self.assertAlmostEqual(route.points[0].speed_kmh, 72.0)
         self.assertAlmostEqual(route.points[1].target_accel_ms2, -0.5)
+        self.assertAlmostEqual(route.points[0].track_left_m, 5.0)
+        self.assertAlmostEqual(route.points[2].track_right_m, 5.0)
         self.assertEqual(route.points[0].rpm, 6200)
         self.assertAlmostEqual(route.points[2].heading, 1.5707963268)
         self.assertAlmostEqual(route.points[2].curvature, 0.03)
+
+    def test_resample_raceline_preserves_planner_fields(self) -> None:
+        csv_text = "\n".join(
+            [
+                "index,s_m,x,z,y,psi_rad,kappa_radpm,vx_mps,ax_mps2,gear,track_left_m,track_right_m",
+                "0,0.0,0.0,0.0,0.0,0.0,0.00,20.0,1.0,3,4.0,5.0",
+                "1,10.0,10.0,0.0,0.0,0.0,0.10,30.0,-1.0,4,6.0,7.0",
+                "2,20.0,10.0,10.0,0.0,1.5707963268,0.20,40.0,-3.0,4,8.0,9.0",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "raceline.csv"
+            output = Path(tmp) / "route.csv"
+            source.write_text(csv_text, encoding="utf-8")
+
+            count = resample_raceline_to_route(source, output, spacing_m=5.0, default_rpm=6100, speed_scale=1.0)
+            route = Route.load(output)
+
+        self.assertGreater(count, 3)
+        self.assertEqual(route.points[0].rpm, 6100)
+        self.assertAlmostEqual(route.points[1].curvature, 0.05, delta=0.01)
+        self.assertAlmostEqual(route.points[1].target_accel_ms2, 0.0, delta=0.04)
+        self.assertAlmostEqual(route.points[1].track_left_m, 5.0, delta=0.04)
 
     def test_load_raceline_accepts_tum_xy_columns_and_drops_duplicate_closure(self) -> None:
         csv_text = "\n".join(
@@ -249,6 +309,24 @@ class RouteControlOptimizerTests(unittest.TestCase):
         self.assertAlmostEqual(sample.normalized_car_position, 35.0 / 40.0)
         self.assertAlmostEqual(wrapped.x, 5.0)
         self.assertAlmostEqual(wrapped.z, 0.0)
+
+    def test_open_route_does_not_sample_closing_segment(self) -> None:
+        route = Route(
+            [
+                RoutePoint(0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 2, 3000, 0.0, 0),
+                RoutePoint(1, 10.0, 10.0, 0.0, 0.0, 0.0, 60.0, 2, 3200, 0.5, 0),
+                RoutePoint(2, 20.0, 20.0, 0.0, 0.0, 0.0, 70.0, 3, 4200, 1.0, 0),
+            ],
+            closed=False,
+        )
+
+        sample = route.sample_at_distance(25.0)
+        match = route.nearest(20.0, 4.0, start_index=1)
+
+        self.assertFalse(route.closed)
+        self.assertAlmostEqual(route.length_m, 20.0)
+        self.assertAlmostEqual(sample.x, 20.0)
+        self.assertEqual(match.index, 1)
 
     def test_preprocess_route_preserves_closed_loop_length(self) -> None:
         route = route_from_xz([(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)], speed_kmh=80.0)
@@ -330,6 +408,20 @@ class RouteControlOptimizerTests(unittest.TestCase):
         scaled_time = _estimate_route_time_s(route, speed_scale=0.5, speed_cap_kmh=0.0)
 
         self.assertGreater(scaled_time, full_speed_time)
+
+    def test_route_time_estimate_includes_closing_segment(self) -> None:
+        route = Route(
+            [
+                RoutePoint(0, 0.0, 0.0, 0.0, 0.0, 0.0, 36.0, 2, 3000, 0.0, 0),
+                RoutePoint(1, 10.0, 10.0, 0.0, 0.0, 0.0, 36.0, 2, 3000, 0.25, 0),
+                RoutePoint(2, 20.0, 10.0, 0.0, 10.0, 0.0, 36.0, 2, 3000, 0.50, 0),
+                RoutePoint(3, 30.0, 0.0, 0.0, 10.0, 0.0, 36.0, 2, 3000, 0.75, 0),
+            ]
+        )
+        open_route = Route(route.points, closed=False)
+
+        self.assertAlmostEqual(_estimate_route_time_s(route, 1.0, 0.0), 4.0)
+        self.assertAlmostEqual(_estimate_route_time_s(open_route, 1.0, 0.0), 3.0)
 
     def test_stanley_steer_is_quiet_when_aligned_on_route(self) -> None:
         follower = RouteFollower(sample_route(), DriveConfig())
@@ -799,6 +891,88 @@ class RouteControlOptimizerTests(unittest.TestCase):
         self.assertGreater(follower._predictive_lateral_guard_steer(10, 0.2, -3.0, 0.0), 0.0)
         self.assertLess(follower._predictive_lateral_guard_steer(10, 0.2, 3.0, 0.0), 0.0)
         self.assertEqual(follower._predictive_lateral_guard_steer(3, 0.2, -3.0, 0.0), 0.0)
+
+    def test_track_margin_guard_uses_route_corridor(self) -> None:
+        follower = RouteFollower(
+            sample_route(),
+            DriveConfig(max_steer=0.8, track_margin_min_m=0.7, track_margin_gain=0.5, track_margin_steer_limit=0.3),
+        )
+        point = RoutePoint(0, 0.0, 0.0, 0.0, 0.0, 0.0, 80.0, 3, 5000, 0.0, 0, track_left_m=1.0, track_right_m=1.0)
+
+        self.assertLess(follower._track_margin_guard_steer(point, 0.6, 0.0), 0.0)
+        self.assertGreater(follower._track_margin_guard_steer(point, -0.6, 0.0), 0.0)
+
+    def test_planner_v2_profile_enables_single_accel_longitudinal_channel(self) -> None:
+        args = argparse.Namespace(
+            control_profile="planner-v2",
+            disable_track_margin_guard=False,
+            track_margin_min=0.7,
+            track_margin_gain=0.25,
+            track_margin_steer_limit=0.25,
+        )
+        config = _apply_control_profile(
+            DriveConfig(
+                min_route_points=20,
+                max_gas=1.0,
+                max_brake=1.0,
+                longitudinal_controller="speed-pid",
+                full_gas_error_kmh=5.0,
+                accel_full_gas_lookahead_m=20.0,
+                exit_throttle_lookahead_m=20.0,
+                no_brake_ranges=((1, 5),),
+                gas_cap_ranges=((1, 5, 0.1),),
+                error_slowdown_start_m=1.0,
+                error_brake_start_m=2.0,
+            ),
+            args,
+        )
+
+        self.assertEqual(config.longitudinal_controller, "accel")
+        self.assertTrue(config.planner_v2_longitudinal)
+        self.assertEqual(config.no_brake_ranges, ())
+        self.assertEqual(config.gas_cap_ranges, ())
+        self.assertEqual(config.accel_full_gas_lookahead_m, 0.0)
+
+    def test_planner_v2_longitudinal_skips_legacy_route_error_throttle_cut(self) -> None:
+        points = [
+            RoutePoint(i, float(i * 2), float(i * 2), 0.0, 0.0, 0.0, 80.0, 3, 5000, i / 20, 0, target_accel_ms2=3.0)
+            for i in range(20)
+        ]
+        legacy = RouteFollower(
+            Route(points),
+            DriveConfig(
+                longitudinal_controller="accel",
+                max_gas=1.0,
+                accel_speed_kp=0.0,
+                accel_speed_kd=0.0,
+                throttle_accel_ms2=6.0,
+                error_slowdown_start_m=1.0,
+                error_throttle_cut_m=3.0,
+                gas_rise_rate_per_s=20.0,
+            ),
+        )
+        planner = RouteFollower(
+            Route(points),
+            DriveConfig(
+                longitudinal_controller="accel",
+                planner_v2_longitudinal=True,
+                max_gas=1.0,
+                accel_speed_kp=0.0,
+                accel_speed_kd=0.0,
+                throttle_accel_ms2=6.0,
+                error_slowdown_start_m=1.0,
+                error_throttle_cut_m=3.0,
+                gas_rise_rate_per_s=20.0,
+            ),
+        )
+        legacy.state.capture_mode = False
+        planner.state.capture_mode = False
+
+        legacy_command, _legacy_match = legacy.compute(frame(4.0, 2.5, speed=80.0, heading=-math.pi / 2.0), dt=0.1)
+        planner_command, _planner_match = planner.compute(frame(4.0, 2.5, speed=80.0, heading=-math.pi / 2.0), dt=0.1)
+
+        self.assertLess(legacy_command.gas, 0.5)
+        self.assertAlmostEqual(planner_command.gas, 0.5, delta=0.01)
 
     def test_parse_gas_cap_ranges(self) -> None:
         self.assertEqual(_parse_gas_cap_ranges(["390:430:0.55", "431:455:0.80"]), [(390, 430, 0.55), (431, 455, 0.80)])

@@ -26,6 +26,8 @@ CSV_FIELDS = [
 OPTIONAL_CSV_FIELDS = [
     "curvature",
     "target_accel_ms2",
+    "track_left_m",
+    "track_right_m",
 ]
 
 
@@ -58,20 +60,21 @@ def route_point_from_frame(index: int, distance_m: float, frame: TelemetryFrame)
 
 
 class Route:
-    def __init__(self, points: Sequence[RoutePoint]) -> None:
+    def __init__(self, points: Sequence[RoutePoint], *, closed: bool = True) -> None:
         if not points:
             raise ValueError("route must contain at least one point")
+        self.closed = closed
         self.points = list(points)
         self._distances = [point.distance_m for point in self.points]
         self._closing_segment_m = 0.0
-        if len(self.points) > 1:
+        if self.closed and len(self.points) > 1:
             first = self.points[0]
             last = self.points[-1]
             self._closing_segment_m = planar_distance(last.x, last.z, first.x, first.z)
         self.length_m = max(self._distances[-1] + self._closing_segment_m, max(self._distances))
 
     @classmethod
-    def load(cls, path: Path) -> "Route":
+    def load(cls, path: Path, *, closed: bool = True) -> "Route":
         with path.open("r", newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             missing = set(CSV_FIELDS) - set(reader.fieldnames or [])
@@ -92,10 +95,12 @@ class Route:
                     lap=int(float(row["lap"])),
                     curvature=float(row.get("curvature") or 0.0),
                     target_accel_ms2=float(row.get("target_accel_ms2") or 0.0),
+                    track_left_m=float(row.get("track_left_m") or 0.0),
+                    track_right_m=float(row.get("track_right_m") or 0.0),
                 )
                 for row in reader
             ]
-        return cls(points)
+        return cls(points, closed=closed)
 
     @staticmethod
     def save(path: Path, points: Iterable[RoutePoint]) -> None:
@@ -119,21 +124,32 @@ class Route:
                         "lap": point.lap,
                         "curvature": f"{point.curvature:.8f}",
                         "target_accel_ms2": f"{point.target_accel_ms2:.6f}",
+                        "track_left_m": f"{point.track_left_m:.4f}",
+                        "track_right_m": f"{point.track_right_m:.4f}",
                     }
                 )
 
     def nearest(self, x: float, z: float, start_index: int = 0, window: int = 250) -> RouteMatch:
-        if start_index < 0 or len(self.points) <= window:
-            indices = range(len(self.points))
+        segment_count = len(self.points) if self.closed else max(1, len(self.points) - 1)
+        if start_index < 0 or segment_count <= window:
+            indices = range(segment_count)
         else:
-            indices = [(start_index + offset) % len(self.points) for offset in range(-window // 12, window)]
+            if self.closed:
+                indices = [(start_index + offset) % segment_count for offset in range(-window // 12, window)]
+            else:
+                lo = max(0, start_index - window // 12)
+                hi = min(segment_count, start_index + window)
+                indices = range(lo, hi)
 
         def score(index: int) -> tuple[float, float]:
             distance, _signed_error, _projected_s, _segment_t = self._segment_projection(x, z, index)
             progress_penalty = 0.0
             if start_index >= 0:
-                delta = (index - start_index) % len(self.points)
-                if delta > len(self.points) // 2:
+                if self.closed:
+                    delta = (index - start_index) % len(self.points)
+                    if delta > len(self.points) // 2:
+                        progress_penalty = 0.05
+                elif index < start_index:
                     progress_penalty = 0.05
             return distance + progress_penalty, progress_penalty
 
@@ -162,11 +178,16 @@ class Route:
         if len(self.points) == 1 or self.length_m <= 0.0:
             return self.points[0]
 
-        distance_m = distance_m % self.length_m
+        if self.closed:
+            distance_m = distance_m % self.length_m
+        else:
+            distance_m = max(self._distances[0], min(self.length_m, distance_m))
         hi = bisect.bisect_right(self._distances, distance_m)
         if hi <= 0:
             return self.points[0]
         if hi >= len(self.points):
+            if not self.closed:
+                return self.points[-1]
             lower = self.points[-1]
             upper = self.points[0]
             span = max(1e-9, self.length_m - lower.distance_m)
@@ -202,13 +223,15 @@ class Route:
             lap=lower.lap,
             curvature=lower.curvature + (upper.curvature - lower.curvature) * ratio,
             target_accel_ms2=lower.target_accel_ms2 + (upper.target_accel_ms2 - lower.target_accel_ms2) * ratio,
+            track_left_m=lower.track_left_m + (upper.track_left_m - lower.track_left_m) * ratio,
+            track_right_m=lower.track_right_m + (upper.track_right_m - lower.track_right_m) * ratio,
         )
 
     def curvature_at(self, index: int) -> float:
         point = self.points[index % len(self.points)]
         if point.curvature != 0.0:
             return point.curvature
-        return _curvature_from_points(self.points, index)
+        return _curvature_from_points(self.points, index, closed=self.closed)
 
     def _signed_lateral_error(self, x: float, z: float, index: int) -> float:
         return self._segment_error(x, z, index)[1]
@@ -219,6 +242,9 @@ class Route:
 
     def _segment_projection(self, x: float, z: float, index: int) -> tuple[float, float, float, float]:
         cur = self.points[index % len(self.points)]
+        if not self.closed and index >= len(self.points) - 1:
+            distance = planar_distance(x, z, cur.x, cur.z)
+            return distance, distance, cur.distance_m, 0.0
         nxt = self.points[(index + 1) % len(self.points)]
         tx = nxt.x - cur.x
         tz = nxt.z - cur.z
@@ -235,8 +261,10 @@ class Route:
         norm = math.sqrt(length_sq)
         cross = tx * vz - tz * vx
         projected_s_m = cur.distance_m + norm * t
-        if self.length_m > 0.0:
+        if self.closed and self.length_m > 0.0:
             projected_s_m = projected_s_m % self.length_m
+        elif self.length_m > 0.0:
+            projected_s_m = max(self._distances[0], min(self.length_m, projected_s_m))
         return distance, cross / norm, projected_s_m, t
 
 
@@ -273,7 +301,7 @@ def preprocess_route(
     spacing_m = max(0.1, spacing_m)
     sample_count = max(2, int(round(route.length_m / spacing_m)))
     effective_spacing = route.length_m / sample_count
-    source = Route(_dedupe_by_distance(sorted(route.points, key=lambda point: point.distance_m)))
+    source = Route(_dedupe_by_distance(sorted(route.points, key=lambda point: point.distance_m)), closed=route.closed)
 
     sampled = [_copy_sampled_point(source.sample_at_distance(i * effective_spacing), i, i * effective_spacing, sample_count) for i in range(sample_count)]
     smooth_radius = int(round(max(0.0, smooth_radius_m) / effective_spacing))
@@ -296,13 +324,17 @@ def preprocess_route(
                 rpm=point.rpm,
                 normalized_car_position=point.normalized_car_position,
                 lap=point.lap,
+                curvature=point.curvature,
+                target_accel_ms2=point.target_accel_ms2,
+                track_left_m=point.track_left_m,
+                track_right_m=point.track_right_m,
             )
             for idx, point in enumerate(sampled)
         ]
-    return recompute_route_geometry(sampled)
+    return recompute_route_geometry(sampled, closed=route.closed)
 
 
-def recompute_route_geometry(points: Sequence[RoutePoint]) -> list[RoutePoint]:
+def recompute_route_geometry(points: Sequence[RoutePoint], *, closed: bool = True) -> list[RoutePoint]:
     if len(points) < 2:
         return list(points)
 
@@ -311,12 +343,17 @@ def recompute_route_geometry(points: Sequence[RoutePoint]) -> list[RoutePoint]:
         prev = points[idx - 1]
         cur = points[idx]
         distances[idx] = distances[idx - 1] + planar_distance(prev.x, prev.z, cur.x, cur.z)
-    close_m = planar_distance(points[-1].x, points[-1].z, points[0].x, points[0].z)
+    close_m = planar_distance(points[-1].x, points[-1].z, points[0].x, points[0].z) if closed else 0.0
     length_m = max(distances[-1] + close_m, 1e-9)
 
     rebuilt = []
     for idx, point in enumerate(points):
-        nxt = points[(idx + 1) % len(points)]
+        if idx + 1 < len(points):
+            nxt = points[idx + 1]
+        elif closed:
+            nxt = points[0]
+        else:
+            nxt = point
         heading = math.atan2(nxt.z - point.z, nxt.x - point.x)
         rebuilt.append(
             RoutePoint(
@@ -331,12 +368,19 @@ def recompute_route_geometry(points: Sequence[RoutePoint]) -> list[RoutePoint]:
                 rpm=point.rpm,
                 normalized_car_position=distances[idx] / length_m,
                 lap=point.lap,
+                track_left_m=point.track_left_m,
+                track_right_m=point.track_right_m,
             )
         )
 
     with_geometry = []
     for idx, point in enumerate(rebuilt):
-        nxt = rebuilt[(idx + 1) % len(rebuilt)]
+        if idx + 1 < len(rebuilt):
+            nxt = rebuilt[idx + 1]
+        elif closed:
+            nxt = rebuilt[0]
+        else:
+            nxt = point
         ds = max(1e-6, planar_distance(point.x, point.z, nxt.x, nxt.z))
         cur_v = max(0.0, point.speed_kmh / 3.6)
         next_v = max(0.0, nxt.speed_kmh / 3.6)
@@ -353,8 +397,10 @@ def recompute_route_geometry(points: Sequence[RoutePoint]) -> list[RoutePoint]:
                 rpm=point.rpm,
                 normalized_car_position=point.normalized_car_position,
                 lap=point.lap,
-                curvature=_curvature_from_points(rebuilt, idx),
+                curvature=_curvature_from_points(rebuilt, idx, closed=closed),
                 target_accel_ms2=(next_v * next_v - cur_v * cur_v) / (2.0 * ds),
+                track_left_m=point.track_left_m,
+                track_right_m=point.track_right_m,
             )
         )
     return with_geometry
@@ -383,13 +429,19 @@ def _copy_sampled_point(point: RoutePoint, index: int, distance_m: float, sample
         rpm=point.rpm,
         normalized_car_position=(index / max(1, sample_count)) % 1.0,
         lap=point.lap,
+        curvature=point.curvature,
+        target_accel_ms2=point.target_accel_ms2,
+        track_left_m=point.track_left_m,
+        track_right_m=point.track_right_m,
     )
 
 
-def _curvature_from_points(points: Sequence[RoutePoint], index: int) -> float:
+def _curvature_from_points(points: Sequence[RoutePoint], index: int, *, closed: bool = True) -> float:
     if len(points) < 3:
         return 0.0
     cur = points[index % len(points)]
+    if not closed and (index <= 0 or index >= len(points) - 1):
+        return 0.0
     prev = points[(index - 1) % len(points)]
     nxt = points[(index + 1) % len(points)]
     prev_len = planar_distance(prev.x, prev.z, cur.x, cur.z)

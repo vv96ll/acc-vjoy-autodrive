@@ -20,7 +20,7 @@ from .optimizer import (
     optimize_stability,
     transfer_speed_profile,
 )
-from .planning import import_raceline_to_route
+from .planning import import_raceline_to_route, resample_raceline_to_route
 from .route import Route, RouteRecorder, planar_distance, preprocess_route
 from .telemetry import AccSharedMemoryReader
 from .vjoy import VJoyDevice
@@ -52,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     preprocess = sub.add_parser("preprocess-route", help="Resample and smooth a route into a regular spatial trajectory")
     preprocess.add_argument("--route", type=Path, required=True)
     preprocess.add_argument("--output", type=Path, required=True)
+    preprocess.add_argument("--open-route", action="store_true", help="Treat the input as an open route instead of a closed lap")
     preprocess.add_argument("--spacing", type=float, default=1.0, help="Target point spacing in meters")
     preprocess.add_argument("--smooth-radius", type=float, default=0.0, help="Circular position smoothing radius in meters")
     preprocess.add_argument("--smooth-speed-radius", type=float, default=0.0, help="Circular speed smoothing radius in meters")
@@ -63,8 +64,17 @@ def build_parser() -> argparse.ArgumentParser:
     import_raceline.add_argument("--default-rpm", type=int, default=5000)
     import_raceline.add_argument("--speed-scale", type=float, default=1.0, help="Scale imported vx_mps before writing speed_kmh")
 
+    resample_raceline = sub.add_parser("resample-raceline", help="Resample planner-v2/TUM/CommonRoad raceline CSV while preserving vx/ax/kappa/corridor fields")
+    resample_raceline.add_argument("--input", type=Path, required=True)
+    resample_raceline.add_argument("--output", type=Path, required=True)
+    resample_raceline.add_argument("--spacing", type=float, default=1.0, help="Target spacing in meters")
+    resample_raceline.add_argument("--default-gear", type=int, default=3)
+    resample_raceline.add_argument("--default-rpm", type=int, default=5000)
+    resample_raceline.add_argument("--speed-scale", type=float, default=1.0, help="Scale imported vx_mps before writing speed_kmh")
+
     dry = sub.add_parser("dry-run", help="Read route and telemetry, print commands, do not write vJoy")
     dry.add_argument("--route", type=Path, required=True)
+    dry.add_argument("--open-route", action="store_true", help="Treat the route as open instead of closed")
     dry.add_argument("--log", type=Path)
     dry.add_argument("--stop-after-wraps", type=int, default=0, help="Stop after this many route index wraps, 0 means manual Ctrl+C")
     dry.add_argument("--stop-after-seconds", type=float, default=0.0, help="Stop with finish braking after this many seconds, 0 disables")
@@ -78,6 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     drive = sub.add_parser("drive-route", help="Drive a route through vJoy")
     drive.add_argument("--route", type=Path, required=True)
+    drive.add_argument("--open-route", action="store_true", help="Treat the route as open instead of closed")
     drive.add_argument("--log", type=Path)
     drive.add_argument("--device", type=int, default=1)
     drive.add_argument("--max-gas", type=float, default=0.45)
@@ -116,6 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     recover = sub.add_parser("recover-pose", help="Creep back to the route and stop in a test-ready pose")
     recover.add_argument("--route", type=Path, required=True)
+    recover.add_argument("--open-route", action="store_true", help="Treat the route as open instead of closed")
     recover.add_argument("--log", type=Path)
     recover.add_argument("--summary", type=Path, help="Write final recovery result JSON; defaults next to --log")
     recover.add_argument("--device", type=int, default=1)
@@ -217,6 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     analyze_route_cmd = sub.add_parser("analyze-route", help="Estimate target lap time from a route speed profile")
     analyze_route_cmd.add_argument("--route", type=Path, required=True)
+    analyze_route_cmd.add_argument("--open-route", action="store_true", help="Treat the route as open instead of closed")
     analyze_route_cmd.add_argument("--speed-scale", type=float, default=1.0)
     analyze_route_cmd.add_argument("--speed-cap", type=float, default=0.0)
 
@@ -265,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "record-route":
         return record_route(args, config)
     if args.command == "preprocess-route":
-        route = Route.load(args.route)
+        route = Route.load(args.route, closed=not args.open_route)
         points = preprocess_route(
             route,
             spacing_m=args.spacing,
@@ -284,6 +297,17 @@ def main(argv: list[str] | None = None) -> int:
             speed_scale=args.speed_scale,
         )
         print(f"Wrote imported planner-v2 route with {count} points: {args.output}")
+        return 0
+    if args.command == "resample-raceline":
+        count = resample_raceline_to_route(
+            args.input,
+            args.output,
+            spacing_m=args.spacing,
+            default_gear=args.default_gear,
+            default_rpm=args.default_rpm,
+            speed_scale=args.speed_scale,
+        )
+        print(f"Wrote resampled planner-v2 route with {count} points: {args.output}")
         return 0
     if args.command == "dry-run":
         config = DriveConfig(
@@ -390,6 +414,7 @@ def main(argv: list[str] | None = None) -> int:
             steer_rate_limit_bypass_per_s=args.steer_rate_limit_bypass,
             recovery_steer_rate_limit_per_s=args.recovery_steer_rate_limit,
         )
+        config = _apply_control_profile(config, args)
         return run_route(args, config, write_vjoy=False)
     if args.command == "drive-route":
         config = DriveConfig(
@@ -504,6 +529,7 @@ def main(argv: list[str] | None = None) -> int:
             steer_rate_limit_bypass_per_s=args.steer_rate_limit_bypass,
             recovery_steer_rate_limit_per_s=args.recovery_steer_rate_limit,
         )
+        config = _apply_control_profile(config, args)
         return run_route(args, config, write_vjoy=True)
     if args.command == "recover-pose":
         config = DriveConfig(
@@ -611,6 +637,7 @@ def main(argv: list[str] | None = None) -> int:
             steer_rate_limit_bypass_per_s=args.steer_rate_limit_bypass,
             recovery_steer_rate_limit_per_s=args.recovery_steer_rate_limit,
         )
+        config = _apply_control_profile(config, args)
         return recover_pose(args, config)
     if args.command == "pit-exit":
         config = DriveConfig(loop_hz=args.loop_hz, pit_speed_kmh=args.pit_speed)
@@ -689,6 +716,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--control-profile", choices=("legacy", "planner-v2"), default="legacy", help="Apply a preset control semantics profile")
     parser.add_argument("--steer-controller", choices=("stanley", "pure-pursuit", "hybrid"), default="stanley")
     parser.add_argument("--heading-steer-gain", type=float, default=0.85, help="Stanley heading-error steering gain")
     parser.add_argument("--heading-lookahead", type=float, default=10.0, help="Meters ahead used to smooth route heading")
@@ -727,6 +755,10 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--steer-cap-range", action="append", default=[], help="Clamp steer in route index range START:END:MIN:MAX; can be repeated")
     parser.add_argument("--lateral-guard-range", action="append", default=[], help="Add boundary steering in route index range START:END:MIN_LAT:MAX_LAT:GAIN:LIMIT; can be repeated")
     parser.add_argument("--predictive-lateral-guard-range", action="append", default=[], help="Add predictive boundary steering in route index range START:END:MIN_LAT:MAX_LAT:PREVIEW_S:GAIN:LIMIT; can be repeated")
+    parser.add_argument("--disable-track-margin-guard", action="store_true", help="Disable planner-v2 track corridor margin steering guard")
+    parser.add_argument("--track-margin-min", type=float, default=0.70, help="Minimum left/right corridor margin before guard steering")
+    parser.add_argument("--track-margin-gain", type=float, default=0.25, help="Track corridor margin guard gain")
+    parser.add_argument("--track-margin-steer-limit", type=float, default=0.25, help="Maximum steering correction from track corridor margin guard")
     parser.add_argument("--speed-kp", type=float, default=0.055, help="Speed PID proportional gain")
     parser.add_argument("--speed-ki", type=float, default=0.006, help="Speed PID integral gain")
     parser.add_argument("--speed-kd", type=float, default=0.012, help="Speed PID derivative gain")
@@ -785,8 +817,34 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--recovery-steer-rate-limit", type=float, default=1.0, help="Maximum steering output change per second during posture recovery")
 
 
+def _apply_control_profile(config: DriveConfig, args: argparse.Namespace) -> DriveConfig:
+    config = replace(
+        config,
+        track_margin_guard_enabled=not getattr(args, "disable_track_margin_guard", False),
+        track_margin_min_m=getattr(args, "track_margin_min", config.track_margin_min_m),
+        track_margin_gain=getattr(args, "track_margin_gain", config.track_margin_gain),
+        track_margin_steer_limit=getattr(args, "track_margin_steer_limit", config.track_margin_steer_limit),
+    )
+    if getattr(args, "control_profile", "legacy") != "planner-v2":
+        return config
+    return replace(
+        config,
+        longitudinal_controller="accel",
+        planner_v2_longitudinal=True,
+        full_gas_error_kmh=0.0,
+        accel_full_gas_lookahead_m=0.0,
+        exit_throttle_lookahead_m=0.0,
+        no_brake_ranges=(),
+        gas_cap_ranges=(),
+        error_slowdown_start_m=max(config.error_slowdown_start_m, 2.5),
+        error_throttle_cut_m=max(config.error_throttle_cut_m, 4.0),
+        error_brake_start_m=max(config.error_brake_start_m, 4.0),
+        accel_feedforward_gain=max(config.accel_feedforward_gain, 1.0),
+    )
+
+
 def analyze_route(args: argparse.Namespace) -> int:
-    route = Route.load(args.route)
+    route = Route.load(args.route, closed=not getattr(args, "open_route", False))
     lap_time_s = _estimate_route_time_s(route, args.speed_scale, args.speed_cap)
     avg_kmh = route.length_m / lap_time_s * 3.6 if lap_time_s > 0 else 0.0
     speeds = [_scaled_speed(point.speed_kmh, args.speed_scale, args.speed_cap) for point in route.points]
@@ -994,11 +1052,13 @@ def _route_bin_target_times(route: Route, bins: int, speed_scale: float, speed_c
     times = [0.0 for _ in range(bins)]
     route_len = len(route.points)
     for i, cur in enumerate(route.points):
-        nxt = route.points[(i + 1) % route_len]
         if i + 1 < route_len:
+            nxt = route.points[i + 1]
             segment_m = max(0.0, nxt.distance_m - cur.distance_m)
-        else:
+        elif route.closed:
             segment_m = max(0.0, route.length_m - cur.distance_m)
+        else:
+            segment_m = 0.0
         speed_ms = max(1e-3, _scaled_speed(cur.speed_kmh, speed_scale, speed_cap_kmh) / 3.6)
         bin_index = min(bins - 1, i * bins // max(1, route_len))
         times[bin_index] += segment_m / speed_ms
@@ -1007,8 +1067,15 @@ def _route_bin_target_times(route: Route, bins: int, speed_scale: float, speed_c
 
 def _estimate_route_time_s(route: Route, speed_scale: float, speed_cap_kmh: float) -> float:
     total = 0.0
-    for cur, nxt in zip(route.points, route.points[1:]):
-        segment_m = max(0.0, nxt.distance_m - cur.distance_m)
+    route_len = len(route.points)
+    for i, cur in enumerate(route.points):
+        if i + 1 < route_len:
+            nxt = route.points[i + 1]
+            segment_m = max(0.0, nxt.distance_m - cur.distance_m)
+        elif route.closed:
+            segment_m = max(0.0, route.length_m - cur.distance_m)
+        else:
+            segment_m = 0.0
         speed_ms = max(1e-3, _scaled_speed(cur.speed_kmh, speed_scale, speed_cap_kmh) / 3.6)
         total += segment_m / speed_ms
     return total
@@ -1398,7 +1465,7 @@ def run_route(args: argparse.Namespace, config: DriveConfig, write_vjoy: bool) -
         if recover_code != 0:
             return recover_code
 
-    route = Route.load(args.route)
+    route = Route.load(args.route, closed=not getattr(args, "open_route", False))
     follower = RouteFollower(route, config)
     reader = AccSharedMemoryReader()
     vjoy = VJoyDevice(args.device) if write_vjoy else None
@@ -1617,7 +1684,7 @@ def _finish_centered_steer(steer: float, dt: float) -> float:
 
 
 def recover_pose(args: argparse.Namespace, config: DriveConfig) -> int:
-    route = Route.load(args.route)
+    route = Route.load(args.route, closed=not getattr(args, "open_route", False))
     follower = RouteFollower(route, config)
     reader = AccSharedMemoryReader()
     vjoy = VJoyDevice(args.device)
@@ -1867,7 +1934,7 @@ def _recovery_ready_command(args: argparse.Namespace) -> ControlCommand:
 
 
 def run_pit_exit(args: argparse.Namespace, config: DriveConfig) -> int:
-    pit_route = Route.load(args.pit_route)
+    pit_route = Route.load(args.pit_route, closed=False)
     main_route = Route.load(args.main_route)
     pit_follower = RouteFollower(_with_speed_cap(pit_route, config.pit_speed_kmh), config)
     main_follower = RouteFollower(main_route, config)
@@ -1920,10 +1987,14 @@ def _with_speed_cap(route: Route, speed_kmh: float) -> Route:
             p.rpm,
             p.normalized_car_position,
             p.lap,
+            p.curvature,
+            p.target_accel_ms2,
+            p.track_left_m,
+            p.track_right_m,
         )
         for p in route.points
     ]
-    return Route(points)
+    return Route(points, closed=route.closed)
 
 
 def _open_log(path: Path | None) -> TextIO | None:

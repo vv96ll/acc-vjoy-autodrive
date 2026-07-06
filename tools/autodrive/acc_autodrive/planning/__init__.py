@@ -6,6 +6,8 @@ from .raceline_adapter import (
     import_raceline_to_route,
     load_raceline_csv,
     raceline_to_route_points,
+    resample_raceline,
+    resample_raceline_to_route,
 )
 
 __all__ = [
@@ -14,4 +16,6 @@ __all__ = [
     "import_raceline_to_route",
     "load_raceline_csv",
     "raceline_to_route_points",
+    "resample_raceline",
+    "resample_raceline_to_route",
 ]

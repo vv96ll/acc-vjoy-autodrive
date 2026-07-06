@@ -56,6 +56,22 @@ def import_raceline_to_route(
     return len(points)
 
 
+def resample_raceline_to_route(
+    source_path: Path,
+    output_path: Path,
+    *,
+    spacing_m: float = 1.0,
+    default_gear: int = 3,
+    default_rpm: int = 5000,
+    speed_scale: float = 1.0,
+) -> int:
+    raceline = load_raceline_csv(source_path, default_gear=default_gear)
+    resampled = resample_raceline(raceline, spacing_m=spacing_m)
+    points = raceline_to_route_points(resampled, default_rpm=default_rpm, speed_scale=speed_scale)
+    Route.save(output_path, points)
+    return len(points)
+
+
 def load_raceline_csv(path: Path, *, default_gear: int = 3) -> list[RacelinePoint]:
     text = path.read_text(encoding="utf-8-sig")
     lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
@@ -126,9 +142,21 @@ def raceline_to_route_points(
                 lap=0,
                 curvature=point.kappa_radpm,
                 target_accel_ms2=point.ax_mps2 * speed_scale * speed_scale,
+                track_left_m=point.track_left_m,
+                track_right_m=point.track_right_m,
             )
         )
     return route_points
+
+
+def resample_raceline(points: Sequence[RacelinePoint], *, spacing_m: float = 1.0) -> list[RacelinePoint]:
+    if len(points) < 2:
+        raise ValueError("raceline must contain at least two points")
+    spacing_m = max(0.1, spacing_m)
+    length_m = _closed_length(points)
+    sample_count = max(2, int(round(length_m / spacing_m)))
+    effective_spacing = length_m / sample_count
+    return [_sample_raceline_at_s(points, index * effective_spacing, index) for index in range(sample_count)]
 
 
 def _normalize_raceline(points: Sequence[RacelinePoint]) -> list[RacelinePoint]:
@@ -200,6 +228,59 @@ def _closed_length(points: Sequence[RacelinePoint]) -> float:
     if len(points) == 1:
         return 0.0
     return points[-1].s_m + planar_distance(points[-1].x, points[-1].z, points[0].x, points[0].z)
+
+
+def _sample_raceline_at_s(points: Sequence[RacelinePoint], s_m: float, index: int) -> RacelinePoint:
+    length_m = max(1e-9, _closed_length(points))
+    s_m = s_m % length_m
+    for hi in range(1, len(points)):
+        if points[hi].s_m >= s_m:
+            lower = points[hi - 1]
+            upper = points[hi]
+            span = max(1e-9, upper.s_m - lower.s_m)
+            ratio = max(0.0, min(1.0, (s_m - lower.s_m) / span))
+            return _interpolate_raceline(lower, upper, index, s_m, ratio)
+
+    lower = points[-1]
+    upper = points[0]
+    span = max(1e-9, length_m - lower.s_m)
+    ratio = max(0.0, min(1.0, (s_m - lower.s_m) / span))
+    return _interpolate_raceline(lower, upper, index, s_m, ratio)
+
+
+def _interpolate_raceline(
+    lower: RacelinePoint,
+    upper: RacelinePoint,
+    index: int,
+    s_m: float,
+    ratio: float,
+) -> RacelinePoint:
+    gear = lower.gear if ratio < 0.5 else upper.gear
+    return RacelinePoint(
+        index=index,
+        s_m=s_m,
+        x=lower.x + (upper.x - lower.x) * ratio,
+        z=lower.z + (upper.z - lower.z) * ratio,
+        y=lower.y + (upper.y - lower.y) * ratio,
+        psi_rad=_interp_angle(lower.psi_rad, upper.psi_rad, ratio),
+        kappa_radpm=lower.kappa_radpm + (upper.kappa_radpm - lower.kappa_radpm) * ratio,
+        vx_mps=lower.vx_mps + (upper.vx_mps - lower.vx_mps) * ratio,
+        ax_mps2=lower.ax_mps2 + (upper.ax_mps2 - lower.ax_mps2) * ratio,
+        gear=gear,
+        track_left_m=lower.track_left_m + (upper.track_left_m - lower.track_left_m) * ratio,
+        track_right_m=lower.track_right_m + (upper.track_right_m - lower.track_right_m) * ratio,
+    )
+
+
+def _interp_angle(lower: float, upper: float, ratio: float) -> float:
+    if math.isnan(lower) or math.isnan(upper):
+        return math.nan
+    delta = upper - lower
+    while delta > math.pi:
+        delta -= 2.0 * math.pi
+    while delta < -math.pi:
+        delta += 2.0 * math.pi
+    return lower + delta * ratio
 
 
 def _float_field(

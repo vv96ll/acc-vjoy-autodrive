@@ -57,6 +57,8 @@ class RoutePoint:
     lap: int
     curvature: float = 0.0
     target_accel_ms2: float = 0.0
+    track_left_m: float = 0.0
+    track_right_m: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -122,11 +124,16 @@ class DriveConfig:
     steer_cap_ranges: tuple[tuple[int, int, float, float], ...] = ()
     lateral_guard_ranges: tuple[tuple[int, int, float, float, float, float], ...] = ()
     predictive_lateral_guard_ranges: tuple[tuple[int, int, float, float, float, float, float], ...] = ()
+    track_margin_guard_enabled: bool = True
+    track_margin_min_m: float = 0.70
+    track_margin_gain: float = 0.25
+    track_margin_steer_limit: float = 0.25
     wheelbase_m: float = 2.7
     speed_kp: float = 0.055
     speed_ki: float = 0.006
     speed_kd: float = 0.012
     longitudinal_controller: str = "speed-pid"
+    planner_v2_longitudinal: bool = False
     accel_feedforward_gain: float = 1.0
     accel_speed_kp: float = 0.45
     accel_speed_kd: float = 0.04

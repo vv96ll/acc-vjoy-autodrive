@@ -20,6 +20,7 @@ from .optimizer import (
     optimize_stability,
     transfer_speed_profile,
 )
+from .planning import import_raceline_to_route
 from .route import Route, RouteRecorder, planar_distance, preprocess_route
 from .telemetry import AccSharedMemoryReader
 from .vjoy import VJoyDevice
@@ -55,10 +56,18 @@ def build_parser() -> argparse.ArgumentParser:
     preprocess.add_argument("--smooth-radius", type=float, default=0.0, help="Circular position smoothing radius in meters")
     preprocess.add_argument("--smooth-speed-radius", type=float, default=0.0, help="Circular speed smoothing radius in meters")
 
+    import_raceline = sub.add_parser("import-raceline", help="Convert planner-v2/TUM/CommonRoad raceline CSV into the drive-route CSV format")
+    import_raceline.add_argument("--input", type=Path, required=True)
+    import_raceline.add_argument("--output", type=Path, required=True)
+    import_raceline.add_argument("--default-gear", type=int, default=3)
+    import_raceline.add_argument("--default-rpm", type=int, default=5000)
+    import_raceline.add_argument("--speed-scale", type=float, default=1.0, help="Scale imported vx_mps before writing speed_kmh")
+
     dry = sub.add_parser("dry-run", help="Read route and telemetry, print commands, do not write vJoy")
     dry.add_argument("--route", type=Path, required=True)
     dry.add_argument("--log", type=Path)
     dry.add_argument("--stop-after-wraps", type=int, default=0, help="Stop after this many route index wraps, 0 means manual Ctrl+C")
+    dry.add_argument("--stop-after-seconds", type=float, default=0.0, help="Stop with finish braking after this many seconds, 0 disables")
     dry.add_argument("--abort-invalid-lap", action="store_true", help="Brake and stop if an already-valid lap becomes invalid")
     dry.add_argument("--finish-brake", type=float, default=0.80, help="Brake command used after the final route wrap")
     dry.add_argument("--finish-stop-speed", type=float, default=0.3, help="Exit after finish braking once speed is below this km/h")
@@ -76,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     drive.add_argument("--max-steer", type=float, default=0.75)
     drive.add_argument("--route-error-abort", type=float, default=12.0)
     drive.add_argument("--stop-after-wraps", type=int, default=0, help="Stop after this many route index wraps, 0 means manual Ctrl+C")
+    drive.add_argument("--stop-after-seconds", type=float, default=0.0, help="Stop with finish braking after this many seconds, 0 disables")
     drive.add_argument("--abort-invalid-lap", action="store_true", help="Brake and stop if an already-valid lap becomes invalid")
     drive.add_argument("--finish-brake", type=float, default=0.80, help="Brake command used after the final route wrap")
     drive.add_argument("--finish-stop-speed", type=float, default=0.3, help="Exit after finish braking once speed is below this km/h")
@@ -146,12 +156,12 @@ def build_parser() -> argparse.ArgumentParser:
     pit.add_argument("--device", type=int, default=1)
     pit.add_argument("--pit-speed", type=float, default=48.0)
 
-    opt = sub.add_parser("optimize-route", help="Create a stability-biased route from a drive log")
+    opt = sub.add_parser("optimize-route", help="Legacy baseline: create a stability-biased route from a drive log")
     opt.add_argument("--route", type=Path, required=True)
     opt.add_argument("--log", type=Path, required=True)
     opt.add_argument("--output", type=Path, required=True)
 
-    opt_line = sub.add_parser("optimize-line", help="Create a conservatively shifted route line from a drive log")
+    opt_line = sub.add_parser("optimize-line", help="Legacy baseline: create a conservatively shifted route line from a drive log")
     opt_line.add_argument("--route", type=Path, required=True)
     opt_line.add_argument("--log", type=Path, required=True)
     opt_line.add_argument("--output", type=Path, required=True)
@@ -163,7 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
     opt_line.add_argument("--include-range", action="append", default=[], help="Only optimize route indices in START:END; can be repeated")
     opt_line.add_argument("--exclude-range", action="append", default=[], help="Skip route indices in START:END; can be repeated")
 
-    opt_lap = sub.add_parser("optimize-lap", help="Create a line and speed optimized route from a drive log")
+    opt_lap = sub.add_parser("optimize-lap", help="Legacy baseline: create a line and speed optimized route from a drive log")
     opt_lap.add_argument("--route", type=Path, required=True)
     opt_lap.add_argument("--log", type=Path, required=True)
     opt_lap.add_argument("--output", type=Path, required=True)
@@ -265,6 +275,16 @@ def main(argv: list[str] | None = None) -> int:
         Route.save(args.output, points)
         print(f"Wrote preprocessed route with {len(points)} points: {args.output}")
         return 0
+    if args.command == "import-raceline":
+        count = import_raceline_to_route(
+            args.input,
+            args.output,
+            default_gear=args.default_gear,
+            default_rpm=args.default_rpm,
+            speed_scale=args.speed_scale,
+        )
+        print(f"Wrote imported planner-v2 route with {count} points: {args.output}")
+        return 0
     if args.command == "dry-run":
         config = DriveConfig(
             loop_hz=args.loop_hz,
@@ -362,6 +382,8 @@ def main(argv: list[str] | None = None) -> int:
             steer_high_speed_min_kmh=args.steer_high_speed_min,
             steer_high_speed_deadband=args.steer_high_speed_deadband,
             steer_high_speed_lateral_deadband_m=args.steer_high_speed_lateral_deadband,
+            steer_high_speed_deadband_max_curvature=args.steer_high_speed_deadband_max_curvature,
+            steer_high_speed_deadband_lookahead_m=args.steer_high_speed_deadband_lookahead,
             steer_rate_limit_per_s=args.steer_rate_limit,
             steer_rate_limit_bypass_error_m=args.steer_rate_limit_bypass_error,
             steer_rate_limit_bypass_steer=args.steer_rate_limit_bypass_steer,
@@ -474,6 +496,8 @@ def main(argv: list[str] | None = None) -> int:
             steer_high_speed_min_kmh=args.steer_high_speed_min,
             steer_high_speed_deadband=args.steer_high_speed_deadband,
             steer_high_speed_lateral_deadband_m=args.steer_high_speed_lateral_deadband,
+            steer_high_speed_deadband_max_curvature=args.steer_high_speed_deadband_max_curvature,
+            steer_high_speed_deadband_lookahead_m=args.steer_high_speed_deadband_lookahead,
             steer_rate_limit_per_s=args.steer_rate_limit,
             steer_rate_limit_bypass_error_m=args.steer_rate_limit_bypass_error,
             steer_rate_limit_bypass_steer=args.steer_rate_limit_bypass_steer,
@@ -579,6 +603,8 @@ def main(argv: list[str] | None = None) -> int:
             steer_high_speed_min_kmh=args.steer_high_speed_min,
             steer_high_speed_deadband=args.steer_high_speed_deadband,
             steer_high_speed_lateral_deadband_m=args.steer_high_speed_lateral_deadband,
+            steer_high_speed_deadband_max_curvature=args.steer_high_speed_deadband_max_curvature,
+            steer_high_speed_deadband_lookahead_m=args.steer_high_speed_deadband_lookahead,
             steer_rate_limit_per_s=args.steer_rate_limit,
             steer_rate_limit_bypass_error_m=args.steer_rate_limit_bypass_error,
             steer_rate_limit_bypass_steer=args.steer_rate_limit_bypass_steer,
@@ -669,7 +695,7 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--stanley-gain", type=float, default=1.10, help="Stanley cross-track steering gain")
     parser.add_argument("--stanley-lateral-damping", type=float, default=0.35, help="Stanley damping for lateral error rate")
     parser.add_argument("--stanley-softening", type=float, default=9.0, help="Stanley softening speed in m/s")
-    parser.add_argument("--stanley-curvature-feedforward", type=float, default=0.0, help="Scale route-curvature steering feedforward for Stanley; 0 disables")
+    parser.add_argument("--stanley-curvature-feedforward", type=float, default=0.6, help="Scale route-curvature steering feedforward for Stanley; 0 disables")
     parser.add_argument("--stanley-low-speed-cross-track-scale", type=float, default=1.0, help="Scale Stanley cross-track gain below --stanley-low-speed-max-speed when route error is large")
     parser.add_argument("--stanley-low-speed-max-speed", type=float, default=95.0, help="Maximum speed for low-speed Stanley cross-track scaling")
     parser.add_argument("--stanley-low-speed-min-error", type=float, default=0.45, help="Minimum lateral route error for low-speed Stanley cross-track scaling")
@@ -750,6 +776,8 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--steer-high-speed-min", type=float, default=120.0, help="Minimum speed for high-speed steering deadband")
     parser.add_argument("--steer-high-speed-deadband", type=float, default=0.035, help="Zero tiny steering commands at high speed near the route")
     parser.add_argument("--steer-high-speed-lateral-deadband", type=float, default=0.75, help="Route-error window for high-speed steering deadband")
+    parser.add_argument("--steer-high-speed-deadband-max-curvature", type=float, default=0.0005, help="Only apply high-speed steering deadband when route curvature stays below this absolute value")
+    parser.add_argument("--steer-high-speed-deadband-lookahead", type=float, default=40.0, help="Meters ahead checked before high-speed steering deadband is allowed")
     parser.add_argument("--steer-rate-limit", type=float, default=1.8, help="Maximum steering output change per second")
     parser.add_argument("--steer-rate-limit-bypass-error", type=float, default=1.0, help="Relax steering rate limit above this route error in meters")
     parser.add_argument("--steer-rate-limit-bypass-steer", type=float, default=0.18, help="Relax steering rate limit above this steering output")
@@ -1133,6 +1161,8 @@ def _run_drive_auto_recover(args: argparse.Namespace) -> int:
         steer_high_speed_min_kmh=args.steer_high_speed_min,
         steer_high_speed_deadband=args.steer_high_speed_deadband,
         steer_high_speed_lateral_deadband_m=args.steer_high_speed_lateral_deadband,
+        steer_high_speed_deadband_max_curvature=args.steer_high_speed_deadband_max_curvature,
+        steer_high_speed_deadband_lookahead_m=args.steer_high_speed_deadband_lookahead,
         steer_rate_limit_per_s=args.steer_rate_limit,
         steer_rate_limit_bypass_error_m=args.steer_rate_limit_bypass_error,
         steer_rate_limit_bypass_steer=args.steer_rate_limit_bypass_steer,
@@ -1384,6 +1414,7 @@ def run_route(args: argparse.Namespace, config: DriveConfig, write_vjoy: bool) -
     previous_valid_lap: bool | None = None
     valid_lap_seen = False
     route_wraps = 0
+    route_started_ts = time.monotonic()
 
     try:
         if vjoy:
@@ -1459,6 +1490,21 @@ def run_route(args: argparse.Namespace, config: DriveConfig, write_vjoy: bool) -
                     write_vjoy=write_vjoy,
                 )
                 print(f"route_wrap_stop wraps={route_wraps} idx={match.index:05d}")
+                return 0
+            stop_after_seconds = max(0.0, float(getattr(args, "stop_after_seconds", 0.0)))
+            if stop_after_seconds > 0.0 and now - route_started_ts >= stop_after_seconds:
+                _finish_stop_after_wrap(
+                    reader=reader,
+                    follower=follower,
+                    vjoy=vjoy,
+                    log_file=log_file,
+                    config=config,
+                    frame=frame,
+                    match=match,
+                    last_command=command,
+                    write_vjoy=write_vjoy,
+                )
+                print(f"route_time_stop seconds={stop_after_seconds:.1f} idx={match.index:05d}")
                 return 0
             if vjoy:
                 vjoy.apply(command)

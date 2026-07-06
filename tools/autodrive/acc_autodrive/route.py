@@ -62,8 +62,13 @@ class Route:
         if not points:
             raise ValueError("route must contain at least one point")
         self.points = list(points)
-        self.length_m = max(point.distance_m for point in self.points)
         self._distances = [point.distance_m for point in self.points]
+        self._closing_segment_m = 0.0
+        if len(self.points) > 1:
+            first = self.points[0]
+            last = self.points[-1]
+            self._closing_segment_m = planar_distance(last.x, last.z, first.x, first.z)
+        self.length_m = max(self._distances[-1] + self._closing_segment_m, max(self._distances))
 
     @classmethod
     def load(cls, path: Path) -> "Route":
@@ -162,12 +167,25 @@ class Route:
         if hi <= 0:
             return self.points[0]
         if hi >= len(self.points):
-            return self.points[-1]
+            lower = self.points[-1]
+            upper = self.points[0]
+            span = max(1e-9, self.length_m - lower.distance_m)
+            ratio = max(0.0, min(1.0, (distance_m - lower.distance_m) / span))
+            return self._interpolate_route_points(lower, upper, distance_m, ratio)
 
         lower = self.points[hi - 1]
         upper = self.points[hi]
         span = max(1e-9, upper.distance_m - lower.distance_m)
         ratio = max(0.0, min(1.0, (distance_m - lower.distance_m) / span))
+        return self._interpolate_route_points(lower, upper, distance_m, ratio)
+
+    def _interpolate_route_points(
+        self,
+        lower: RoutePoint,
+        upper: RoutePoint,
+        distance_m: float,
+        ratio: float,
+    ) -> RoutePoint:
         gear = lower.gear if ratio < 0.5 else upper.gear
         rpm = round(lower.rpm + (upper.rpm - lower.rpm) * ratio)
         return RoutePoint(
@@ -255,11 +273,9 @@ def preprocess_route(
     spacing_m = max(0.1, spacing_m)
     sample_count = max(2, int(round(route.length_m / spacing_m)))
     effective_spacing = route.length_m / sample_count
-    source = sorted(route.points, key=lambda point: point.distance_m)
-    source = _dedupe_by_distance(source)
-    distances = [point.distance_m for point in source]
+    source = Route(_dedupe_by_distance(sorted(route.points, key=lambda point: point.distance_m)))
 
-    sampled = [_sample_route_point(source, distances, i * effective_spacing, i, sample_count) for i in range(sample_count)]
+    sampled = [_copy_sampled_point(source.sample_at_distance(i * effective_spacing), i, i * effective_spacing, sample_count) for i in range(sample_count)]
     smooth_radius = int(round(max(0.0, smooth_radius_m) / effective_spacing))
     speed_smooth_radius = int(round(max(0.0, smooth_speed_radius_m) / effective_spacing))
     if smooth_radius > 0 or speed_smooth_radius > 0:
@@ -295,7 +311,8 @@ def recompute_route_geometry(points: Sequence[RoutePoint]) -> list[RoutePoint]:
         prev = points[idx - 1]
         cur = points[idx]
         distances[idx] = distances[idx - 1] + planar_distance(prev.x, prev.z, cur.x, cur.z)
-    length_m = max(distances[-1], 1e-9)
+    close_m = planar_distance(points[-1].x, points[-1].z, points[0].x, points[0].z)
+    length_m = max(distances[-1] + close_m, 1e-9)
 
     rebuilt = []
     for idx, point in enumerate(points):
@@ -351,43 +368,6 @@ def _dedupe_by_distance(points: Sequence[RoutePoint]) -> list[RoutePoint]:
             result.append(point)
             last_distance = point.distance_m
     return result
-
-
-def _sample_route_point(
-    points: Sequence[RoutePoint],
-    distances: Sequence[float],
-    distance_m: float,
-    index: int,
-    sample_count: int,
-) -> RoutePoint:
-    hi = bisect.bisect_left(distances, distance_m)
-    if hi <= 0:
-        point = points[0]
-        return _copy_sampled_point(point, index, distance_m, sample_count)
-    if hi >= len(points):
-        point = points[-1]
-        return _copy_sampled_point(point, index, distance_m, sample_count)
-
-    lo = hi - 1
-    lower = points[lo]
-    upper = points[hi]
-    span = max(1e-9, upper.distance_m - lower.distance_m)
-    ratio = max(0.0, min(1.0, (distance_m - lower.distance_m) / span))
-    gear = lower.gear if ratio < 0.5 else upper.gear
-    rpm = round(lower.rpm + (upper.rpm - lower.rpm) * ratio)
-    return RoutePoint(
-        index=index,
-        distance_m=distance_m,
-        x=lower.x + (upper.x - lower.x) * ratio,
-        y=lower.y + (upper.y - lower.y) * ratio,
-        z=lower.z + (upper.z - lower.z) * ratio,
-        heading=lower.heading + normalize_angle(upper.heading - lower.heading) * ratio,
-        speed_kmh=lower.speed_kmh + (upper.speed_kmh - lower.speed_kmh) * ratio,
-        gear=gear,
-        rpm=rpm,
-        normalized_car_position=(index / max(1, sample_count)) % 1.0,
-        lap=lower.lap,
-    )
 
 
 def _copy_sampled_point(point: RoutePoint, index: int, distance_m: float, sample_count: int) -> RoutePoint:

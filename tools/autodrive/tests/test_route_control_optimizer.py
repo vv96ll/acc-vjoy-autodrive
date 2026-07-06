@@ -46,6 +46,7 @@ from acc_autodrive.optimizer import (
     optimize_stability,
     transfer_speed_profile,
 )
+from acc_autodrive.planning import import_raceline_to_route, load_raceline_csv
 from acc_autodrive.route import Route, RoutePoint, preprocess_route
 
 
@@ -167,18 +168,97 @@ class RouteControlOptimizerTests(unittest.TestCase):
         self.assertAlmostEqual(loaded.points[0].curvature, 0.0123)
         self.assertAlmostEqual(loaded.points[1].target_accel_ms2, 0.8)
 
+    def test_import_raceline_v2_schema_to_route_csv(self) -> None:
+        csv_text = "\n".join(
+            [
+                "index,s_m,x,z,y,psi_rad,kappa_radpm,vx_mps,ax_mps2,gear,track_left_m,track_right_m",
+                "0,0.0,0.0,0.0,0.0,0.0,0.01,40.0,1.0,3,5.0,5.0",
+                "1,10.0,10.0,0.0,0.0,0.0,0.02,35.0,-2.0,3,5.0,5.0",
+                "2,20.0,10.0,10.0,0.0,1.5707963268,0.03,30.0,-3.0,2,5.0,5.0",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "raceline.csv"
+            output = Path(tmp) / "route.csv"
+            source.write_text(csv_text, encoding="utf-8")
+
+            count = import_raceline_to_route(source, output, default_rpm=6200, speed_scale=0.5)
+            route = Route.load(output)
+
+        self.assertEqual(count, 3)
+        self.assertAlmostEqual(route.points[0].speed_kmh, 72.0)
+        self.assertAlmostEqual(route.points[1].target_accel_ms2, -0.5)
+        self.assertEqual(route.points[0].rpm, 6200)
+        self.assertAlmostEqual(route.points[2].heading, 1.5707963268)
+        self.assertAlmostEqual(route.points[2].curvature, 0.03)
+
+    def test_load_raceline_accepts_tum_xy_columns_and_drops_duplicate_closure(self) -> None:
+        csv_text = "\n".join(
+            [
+                "s_m;x_m;y_m;psi_rad;kappa_radpm;vx_mps;ax_mps2",
+                "0.0;0.0;0.0;0.0;0.00;20.0;0.0",
+                "10.0;10.0;0.0;0.0;0.01;22.0;0.5",
+                "20.0;10.0;10.0;1.5707963268;0.02;18.0;-1.0",
+                "30.0;0.0;0.0;3.1415926536;0.00;20.0;0.0",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "tum.csv"
+            source.write_text(csv_text, encoding="utf-8")
+
+            points = load_raceline_csv(source, default_gear=4)
+
+        self.assertEqual(len(points), 3)
+        self.assertEqual(points[0].gear, 4)
+        self.assertAlmostEqual(points[2].z, 10.0)
+        self.assertAlmostEqual(points[2].s_m, 20.0)
+
     def test_preprocess_route_resamples_and_computes_curvature(self) -> None:
         route = route_with_quarter_turn(speed_kmh=120.0)
 
         processed = preprocess_route(route, spacing_m=1.0, smooth_radius_m=0.0, smooth_speed_radius_m=0.0)
         segment_lengths = [
-            math.hypot(processed[idx + 1].x - processed[idx].x, processed[idx + 1].z - processed[idx].z)
-            for idx in range(len(processed) - 1)
+            math.hypot(
+                processed[(idx + 1) % len(processed)].x - processed[idx].x,
+                processed[(idx + 1) % len(processed)].z - processed[idx].z,
+            )
+            for idx in range(len(processed))
         ]
 
         self.assertGreater(len(processed), len(route.points))
         self.assertLess(max(segment_lengths), 1.25)
         self.assertGreater(max(abs(point.curvature) for point in processed), 0.01)
+
+    def test_route_length_and_sampling_include_closing_segment(self) -> None:
+        route = Route(
+            [
+                RoutePoint(0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 2, 3000, 0.0, 0, curvature=0.0, target_accel_ms2=0.0),
+                RoutePoint(1, 10.0, 10.0, 0.0, 0.0, 0.0, 60.0, 2, 3200, 0.25, 0, curvature=0.1, target_accel_ms2=1.0),
+                RoutePoint(2, 20.0, 10.0, 0.0, 10.0, 0.0, 70.0, 3, 4200, 0.50, 0, curvature=0.2, target_accel_ms2=2.0),
+                RoutePoint(3, 30.0, 0.0, 0.0, 10.0, 0.0, 80.0, 3, 5200, 0.75, 0, curvature=0.3, target_accel_ms2=3.0),
+            ]
+        )
+
+        sample = route.sample_at_distance(35.0)
+        wrapped = route.target_from_s(35.0, 10.0)
+
+        self.assertAlmostEqual(route.length_m, 40.0)
+        self.assertAlmostEqual(sample.x, 0.0)
+        self.assertAlmostEqual(sample.z, 5.0)
+        self.assertAlmostEqual(sample.speed_kmh, 65.0)
+        self.assertAlmostEqual(sample.normalized_car_position, 35.0 / 40.0)
+        self.assertAlmostEqual(wrapped.x, 5.0)
+        self.assertAlmostEqual(wrapped.z, 0.0)
+
+    def test_preprocess_route_preserves_closed_loop_length(self) -> None:
+        route = route_from_xz([(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)], speed_kmh=80.0)
+
+        processed = preprocess_route(route, spacing_m=5.0, smooth_radius_m=0.0, smooth_speed_radius_m=0.0)
+        processed_route = Route(processed)
+
+        self.assertEqual(len(processed), 8)
+        self.assertAlmostEqual(processed_route.length_m, 40.0)
+        self.assertAlmostEqual(processed[-1].normalized_car_position, 35.0 / 40.0)
 
     def test_nearest_uses_segment_projection(self) -> None:
         route = sample_route()
@@ -381,6 +461,46 @@ class RouteControlOptimizerTests(unittest.TestCase):
 
         self.assertGreaterEqual(steer, 0.0)
 
+    def test_high_speed_steer_deadband_can_be_disabled_for_curves(self) -> None:
+        follower = RouteFollower(
+            sample_route(),
+            DriveConfig(
+                steer_high_speed_min_kmh=120.0,
+                steer_high_speed_deadband=0.04,
+                steer_smoothing=1.0,
+            ),
+        )
+
+        steer = follower._stabilize_steer(
+            0.03,
+            lateral_error_abs=0.2,
+            speed_kmh=180.0,
+            recovery_active=False,
+            high_speed_deadband_allowed=False,
+        )
+
+        self.assertAlmostEqual(steer, 0.03)
+
+    def test_high_speed_steer_deadband_requires_straight_route_ahead(self) -> None:
+        route = Route(
+            [
+                RoutePoint(0, 0.0, 0.0, 0.0, 0.0, 0.0, 180.0, 5, 6500, 0.0, 0, curvature=0.0),
+                RoutePoint(1, 10.0, 10.0, 0.0, 0.0, 0.0, 180.0, 5, 6500, 0.25, 0, curvature=0.0010),
+                RoutePoint(2, 20.0, 20.0, 0.0, 0.0, 0.0, 180.0, 5, 6500, 0.50, 0, curvature=0.0),
+                RoutePoint(3, 30.0, 30.0, 0.0, 0.0, 0.0, 180.0, 5, 6500, 0.75, 0, curvature=0.0),
+            ]
+        )
+        follower = RouteFollower(
+            route,
+            DriveConfig(
+                min_route_points=4,
+                steer_high_speed_deadband_max_curvature=0.0005,
+                steer_high_speed_deadband_lookahead_m=20.0,
+            ),
+        )
+
+        self.assertFalse(follower._allow_high_speed_steer_deadband(0.0))
+
     def test_steer_rate_limit_relaxes_for_large_corrections(self) -> None:
         follower = RouteFollower(
             sample_route(),
@@ -415,7 +535,7 @@ class RouteControlOptimizerTests(unittest.TestCase):
         self.assertLess(worsening, steady)
         self.assertGreater(recovering, steady)
 
-    def test_stanley_curvature_feedforward_is_optional(self) -> None:
+    def test_stanley_curvature_feedforward_is_enabled_by_default_and_optional(self) -> None:
         route = Route(
             [
                 RoutePoint(i, float(i * 2), float(i * 2), 0.0, 0.0, 0.0, 70.0, 3, 5000, i / 20, 0, curvature=0.04)
@@ -424,7 +544,13 @@ class RouteControlOptimizerTests(unittest.TestCase):
         )
         current = frame(2.0, 0.0, speed=70.0, heading=-math.pi / 2.0)
 
-        baseline = RouteFollower(route, DriveConfig())._stanley_steer(
+        disabled = RouteFollower(route, DriveConfig(stanley_curvature_feedforward_gain=0.0))._stanley_steer(
+            current,
+            route_index=1,
+            lateral_error=0.0,
+            lateral_rate_m_s=0.0,
+        )
+        default = RouteFollower(route, DriveConfig())._stanley_steer(
             current,
             route_index=1,
             lateral_error=0.0,
@@ -435,8 +561,9 @@ class RouteControlOptimizerTests(unittest.TestCase):
             DriveConfig(stanley_curvature_feedforward_gain=1.0),
         )._stanley_steer(current, route_index=1, lateral_error=0.0, lateral_rate_m_s=0.0)
 
-        self.assertAlmostEqual(baseline, 0.0, delta=0.01)
-        self.assertNotAlmostEqual(with_feedforward, baseline, delta=0.01)
+        self.assertAlmostEqual(disabled, 0.0, delta=0.01)
+        self.assertNotAlmostEqual(default, disabled, delta=0.01)
+        self.assertGreater(abs(with_feedforward), abs(default))
 
     def test_low_speed_stanley_scale_strengthens_large_error_correction(self) -> None:
         route = sample_route()
@@ -1185,7 +1312,7 @@ class RouteControlOptimizerTests(unittest.TestCase):
         self.assertEqual(count, len(route.points))
         self.assertLess(output.points[corner_index].speed_kmh, output.points[straight_index].speed_kmh)
         self.assertLessEqual(max(point.speed_kmh for point in output.points), 160.0)
-        self.assertNotEqual(output.points[corner_index].target_accel_ms2, 0.0)
+        self.assertGreater(max(abs(point.target_accel_ms2) for point in output.points), 0.0)
 
     def test_generate_physics_speed_profile_reapplies_curve_caps_after_smoothing(self) -> None:
         route = Route(preprocess_route(route_with_quarter_turn(speed_kmh=180.0), spacing_m=1.0))

@@ -147,7 +147,7 @@ class DriveConfig:
     stanley_cross_track_gain: float = 1.10
     stanley_lateral_damping_gain: float = 0.35
     stanley_softening_speed_ms: float = 9.0
-    stanley_curvature_feedforward_gain: float = 0.0
+    stanley_curvature_feedforward_gain: float = 0.6
     stanley_low_speed_cross_track_scale: float = 1.0
     stanley_low_speed_max_kmh: float = 95.0
     stanley_low_speed_min_error_m: float = 0.45
@@ -170,6 +170,8 @@ class DriveConfig:
     steer_high_speed_min_kmh: float = 120.0
     steer_high_speed_deadband: float = 0.035
     steer_high_speed_lateral_deadband_m: float = 0.75
+    steer_high_speed_deadband_max_curvature: float = 0.0005
+    steer_high_speed_deadband_lookahead_m: float = 40.0
     recovery_steer_smoothing: float = 0.58
     steer_rate_limit_per_s: float = 1.8
     steer_rate_limit_bypass_error_m: float = 1.0

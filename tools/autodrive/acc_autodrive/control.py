@@ -127,7 +127,13 @@ class RouteFollower:
             steer,
         )
         steer = self._lateral_guard_steer(match.index, lateral_error, steer)
-        steer = self._stabilize_steer(steer, lateral_error_abs, frame.speed_kmh, recovery_active)
+        steer = self._stabilize_steer(
+            steer,
+            lateral_error_abs,
+            frame.speed_kmh,
+            recovery_active,
+            high_speed_deadband_allowed=self._allow_high_speed_steer_deadband(match.projected_s_m),
+        )
 
         speed_target = self.route.target_from_s(match.projected_s_m, self._speed_lookahead(frame.speed_kmh))
         target_speed = self._target_speed(speed_target.speed_kmh)
@@ -332,6 +338,7 @@ class RouteFollower:
         lateral_error_abs: float,
         speed_kmh: float = 0.0,
         recovery_active: bool = False,
+        high_speed_deadband_allowed: bool = True,
     ) -> float:
         if recovery_active:
             smoothing = self.config.recovery_steer_smoothing
@@ -340,6 +347,7 @@ class RouteFollower:
             high_speed_near_route = (
                 speed_kmh >= self.config.steer_high_speed_min_kmh
                 and lateral_error_abs <= self.config.steer_high_speed_lateral_deadband_m
+                and high_speed_deadband_allowed
             )
             if high_speed_near_route and abs(steer) <= self.config.steer_high_speed_deadband:
                 steer = 0.0
@@ -358,6 +366,19 @@ class RouteFollower:
                 steer = 0.0
         smoothing = max(0.0, min(1.0, smoothing))
         return self.state.last_steer + (steer - self.state.last_steer) * smoothing
+
+    def _allow_high_speed_steer_deadband(self, route_s_m: float) -> bool:
+        max_curvature = max(0.0, self.config.steer_high_speed_deadband_max_curvature)
+        lookahead_m = max(0.0, self.config.steer_high_speed_deadband_lookahead_m)
+        if lookahead_m <= 0.0:
+            return abs(self.route.sample_at_distance(route_s_m).curvature) <= max_curvature
+
+        step_count = max(1, int(math.ceil(lookahead_m / 10.0)))
+        for step in range(step_count + 1):
+            sample_s = route_s_m + lookahead_m * (step / step_count)
+            if abs(self.route.sample_at_distance(sample_s).curvature) > max_curvature:
+                return False
+        return True
 
     def _limit_pedal_rate(self, value: float, last_value: float, rise_rate: float, fall_rate: float, dt: float) -> float:
         if value >= last_value:

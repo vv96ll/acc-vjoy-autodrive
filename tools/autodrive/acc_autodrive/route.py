@@ -63,6 +63,7 @@ class Route:
             raise ValueError("route must contain at least one point")
         self.points = list(points)
         self.length_m = max(point.distance_m for point in self.points)
+        self._distances = [point.distance_m for point in self.points]
 
     @classmethod
     def load(cls, path: Path) -> "Route":
@@ -123,7 +124,7 @@ class Route:
             indices = [(start_index + offset) % len(self.points) for offset in range(-window // 12, window)]
 
         def score(index: int) -> tuple[float, float]:
-            distance, _signed_error = self._segment_error(x, z, index)
+            distance, _signed_error, _projected_s, _segment_t = self._segment_projection(x, z, index)
             progress_penalty = 0.0
             if start_index >= 0:
                 delta = (index - start_index) % len(self.points)
@@ -132,27 +133,58 @@ class Route:
             return distance + progress_penalty, progress_penalty
 
         nearest_index = min(indices, key=score)
-        distance, signed_error = self._segment_error(x, z, nearest_index)
-        return RouteMatch(self.points[nearest_index], nearest_index, distance, signed_error)
+        distance, signed_error, projected_s_m, segment_t = self._segment_projection(x, z, nearest_index)
+        return RouteMatch(
+            self.sample_at_distance(projected_s_m),
+            nearest_index,
+            distance,
+            signed_error,
+            projected_s_m,
+            segment_t,
+        )
 
     def target_ahead(self, index: int, lookahead_m: float) -> RoutePoint:
         if len(self.points) == 1:
             return self.points[0]
 
         base = self.points[index % len(self.points)]
-        target_distance = base.distance_m + max(0.0, lookahead_m)
-        if self.length_m > 0:
-            target_distance = target_distance % self.length_m
+        return self.sample_at_distance(base.distance_m + max(0.0, lookahead_m))
 
-        for offset in range(len(self.points)):
-            point = self.points[(index + offset) % len(self.points)]
-            if index + offset >= len(self.points):
-                wrapped_distance = point.distance_m + self.length_m
-            else:
-                wrapped_distance = point.distance_m
-            if wrapped_distance >= base.distance_m + lookahead_m:
-                return point
-        return self.points[index % len(self.points)]
+    def target_from_s(self, projected_s_m: float, lookahead_m: float) -> RoutePoint:
+        return self.sample_at_distance(projected_s_m + max(0.0, lookahead_m))
+
+    def sample_at_distance(self, distance_m: float) -> RoutePoint:
+        if len(self.points) == 1 or self.length_m <= 0.0:
+            return self.points[0]
+
+        distance_m = distance_m % self.length_m
+        hi = bisect.bisect_right(self._distances, distance_m)
+        if hi <= 0:
+            return self.points[0]
+        if hi >= len(self.points):
+            return self.points[-1]
+
+        lower = self.points[hi - 1]
+        upper = self.points[hi]
+        span = max(1e-9, upper.distance_m - lower.distance_m)
+        ratio = max(0.0, min(1.0, (distance_m - lower.distance_m) / span))
+        gear = lower.gear if ratio < 0.5 else upper.gear
+        rpm = round(lower.rpm + (upper.rpm - lower.rpm) * ratio)
+        return RoutePoint(
+            index=lower.index if ratio < 0.5 else upper.index,
+            distance_m=distance_m,
+            x=lower.x + (upper.x - lower.x) * ratio,
+            y=lower.y + (upper.y - lower.y) * ratio,
+            z=lower.z + (upper.z - lower.z) * ratio,
+            heading=lower.heading + normalize_angle(upper.heading - lower.heading) * ratio,
+            speed_kmh=lower.speed_kmh + (upper.speed_kmh - lower.speed_kmh) * ratio,
+            gear=gear,
+            rpm=rpm,
+            normalized_car_position=distance_m / self.length_m,
+            lap=lower.lap,
+            curvature=lower.curvature + (upper.curvature - lower.curvature) * ratio,
+            target_accel_ms2=lower.target_accel_ms2 + (upper.target_accel_ms2 - lower.target_accel_ms2) * ratio,
+        )
 
     def curvature_at(self, index: int) -> float:
         point = self.points[index % len(self.points)]
@@ -164,6 +196,10 @@ class Route:
         return self._segment_error(x, z, index)[1]
 
     def _segment_error(self, x: float, z: float, index: int) -> tuple[float, float]:
+        distance, signed_error, _projected_s, _segment_t = self._segment_projection(x, z, index)
+        return distance, signed_error
+
+    def _segment_projection(self, x: float, z: float, index: int) -> tuple[float, float, float, float]:
         cur = self.points[index % len(self.points)]
         nxt = self.points[(index + 1) % len(self.points)]
         tx = nxt.x - cur.x
@@ -171,7 +207,7 @@ class Route:
         length_sq = tx * tx + tz * tz
         if length_sq < 1e-12:
             distance = planar_distance(x, z, cur.x, cur.z)
-            return distance, distance
+            return distance, distance, cur.distance_m, 0.0
         vx = x - cur.x
         vz = z - cur.z
         t = max(0.0, min(1.0, (vx * tx + vz * tz) / length_sq))
@@ -180,7 +216,10 @@ class Route:
         distance = planar_distance(x, z, px, pz)
         norm = math.sqrt(length_sq)
         cross = tx * vz - tz * vx
-        return distance, cross / norm
+        projected_s_m = cur.distance_m + norm * t
+        if self.length_m > 0.0:
+            projected_s_m = projected_s_m % self.length_m
+        return distance, cross / norm, projected_s_m, t
 
 
 class RouteRecorder:

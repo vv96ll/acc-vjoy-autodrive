@@ -78,7 +78,7 @@ class RouteFollower:
             and frame.speed_kmh >= self.config.error_throttle_cut_min_speed_kmh
         ):
             lookahead = max(self.config.lookahead_min_m, lookahead * self.config.off_route_lookahead_factor)
-        posture = self._posture(frame, match.index, lateral_error, dt)
+        posture = self._posture(frame, match.index, lateral_error, dt, route_s_m=match.projected_s_m)
         recovery_active = posture["unstable"] or time.monotonic() < self.state.recovery_until_ts
         if posture["unstable"]:
             self.state.recovery_until_ts = time.monotonic() + self.config.posture_recovery_duration_s
@@ -94,7 +94,7 @@ class RouteFollower:
             recovery_active = False
         if recovery_active:
             lookahead = min(self.config.lookahead_max_m, max(lookahead, lookahead * 1.7))
-        target = self.route.target_ahead(match.index, lookahead)
+        target = self.route.target_from_s(match.projected_s_m, lookahead)
         if self.config.steer_controller == "pure-pursuit":
             steer = self._pure_pursuit_steer(frame, target.x, target.z, lookahead)
             lateral_gain = self.config.lateral_error_steer_gain
@@ -104,11 +104,32 @@ class RouteFollower:
                 -self.config.lateral_error_steer_limit,
                 min(self.config.lateral_error_steer_limit, lateral_error * lateral_gain),
             )
+        elif self.config.steer_controller == "hybrid":
+            steer = self._hybrid_steer(
+                frame,
+                match.index,
+                match.projected_s_m,
+                lateral_error,
+                float(posture["lateral_rate"]),
+            )
         else:
-            steer = self._stanley_steer(frame, match.index, lateral_error, float(posture["lateral_rate"]))
+            steer = self._stanley_steer(
+                frame,
+                match.index,
+                lateral_error,
+                float(posture["lateral_rate"]),
+                route_s_m=match.projected_s_m,
+            )
+        steer = self._predictive_lateral_guard_steer(
+            match.index,
+            lateral_error,
+            float(posture["lateral_rate"]),
+            steer,
+        )
+        steer = self._lateral_guard_steer(match.index, lateral_error, steer)
         steer = self._stabilize_steer(steer, lateral_error_abs, frame.speed_kmh, recovery_active)
 
-        speed_target = self.route.target_ahead(match.index, self._speed_lookahead(frame.speed_kmh))
+        speed_target = self.route.target_from_s(match.projected_s_m, self._speed_lookahead(frame.speed_kmh))
         target_speed = self._target_speed(speed_target.speed_kmh)
         if recovery_active:
             target_speed = min(target_speed, self.config.posture_recovery_speed_cap_kmh)
@@ -120,11 +141,11 @@ class RouteFollower:
             ):
                 self.state.capture_mode = False
         if not self.state.capture_mode and not recovery_active:
-            target_speed = self._exit_throttle_target(match.index, target_speed)
+            target_speed = self._exit_throttle_target(match.index, target_speed, route_s_m=match.projected_s_m)
         speed_error = target_speed - frame.speed_kmh
         if self.config.longitudinal_controller == "accel":
             gas, brake = self._accel_control_pedals(
-                target_accel_ms2=match.point.target_accel_ms2,
+                target_accel_ms2=speed_target.target_accel_ms2,
                 target_speed_kmh=target_speed,
                 speed_kmh=frame.speed_kmh,
                 dt=dt,
@@ -145,7 +166,15 @@ class RouteFollower:
             and brake <= 0.0
         ):
             gas = max(gas, self.config.max_gas)
-        if self._should_hold_full_gas(match.index, speed_error, lateral_error_abs, low_speed_capture, recovery_active, brake):
+        if self._should_hold_full_gas(
+            match.index,
+            speed_error,
+            lateral_error_abs,
+            low_speed_capture,
+            recovery_active,
+            brake,
+            route_s_m=match.projected_s_m,
+        ):
             gas = max(gas, self.config.max_gas)
         if (
             lateral_error_abs > self.config.error_slowdown_start_m
@@ -190,11 +219,13 @@ class RouteFollower:
             else:
                 target_gear = max(target_gear, speed_gear)
         gear_up, gear_down = self._shift_decision(frame, target_gear)
+        steer = self._steer_cap(match.index, steer)
         steer = self._limit_steer_rate(
             steer,
             dt,
             self._steer_rate_limit(steer, lateral_error_abs, recovery_active),
         )
+        steer = self._steer_cap(match.index, steer)
         if low_speed_capture:
             steer = max(-self.config.capture_max_steer, min(self.config.capture_max_steer, steer))
         self.state.last_steer = steer
@@ -208,8 +239,15 @@ class RouteFollower:
             target_speed_kmh=target_speed,
         ).clipped(), match
 
-    def _posture(self, frame: TelemetryFrame, route_index: int, lateral_error: float, dt: float) -> dict[str, float | bool]:
-        route_heading = self._route_heading(route_index, self.config.heading_lookahead_m)
+    def _posture(
+        self,
+        frame: TelemetryFrame,
+        route_index: int,
+        lateral_error: float,
+        dt: float,
+        route_s_m: float | None = None,
+    ) -> dict[str, float | bool]:
+        route_heading = self._route_heading(route_index, self.config.heading_lookahead_m, route_s_m)
         vehicle_yaw = normalize_angle(frame.heading + math.pi / 2.0)
         heading_error = normalize_angle(route_heading - vehicle_yaw)
         yaw_rate = 0.0
@@ -258,12 +296,16 @@ class RouteFollower:
             "unstable": unstable,
         }
 
-    def _route_heading(self, index: int, ahead_m: float | None = None) -> float:
-        cur = self.route.points[index % len(self.route.points)]
-        if ahead_m is None or ahead_m <= 0.0:
-            nxt = self.route.points[(index + 1) % len(self.route.points)]
+    def _route_heading(self, index: int, ahead_m: float | None = None, route_s_m: float | None = None) -> float:
+        if route_s_m is None:
+            cur = self.route.points[index % len(self.route.points)]
+            if ahead_m is None or ahead_m <= 0.0:
+                nxt = self.route.points[(index + 1) % len(self.route.points)]
+            else:
+                nxt = self.route.target_ahead(index, ahead_m)
         else:
-            nxt = self.route.target_ahead(index, ahead_m)
+            cur = self.route.sample_at_distance(route_s_m)
+            nxt = self.route.target_from_s(route_s_m, ahead_m if ahead_m is not None and ahead_m > 0.0 else 1.0)
         return math.atan2(nxt.z - cur.z, nxt.x - cur.x)
 
     def _limit_steer_rate(self, steer: float, dt: float, limit_per_s: float) -> float:
@@ -366,6 +408,13 @@ class RouteFollower:
         raw = self.config.speed_lookahead_min_m + speed_kmh * self.config.speed_lookahead_gain
         return max(self.config.speed_lookahead_min_m, min(self.config.speed_lookahead_max_m, raw))
 
+    def _hybrid_tracking_lookahead(self, speed_kmh: float) -> float:
+        raw = self.config.hybrid_tracking_lookahead_min_m + speed_kmh * self.config.hybrid_tracking_lookahead_speed_gain
+        return max(
+            self.config.hybrid_tracking_lookahead_min_m,
+            min(self.config.hybrid_tracking_lookahead_max_m, raw),
+        )
+
     def _target_speed(self, route_speed_kmh: float) -> float:
         target = max(8.0, route_speed_kmh * max(0.0, self.config.target_speed_scale))
         if self.config.target_speed_cap_kmh > 0.0:
@@ -392,6 +441,8 @@ class RouteFollower:
             + self.config.accel_speed_kp * error_ms
             + self.config.accel_speed_kd * derivative
         )
+        if error_ms > self.config.accel_no_brake_under_target_kmh / 3.6 and a_cmd < 0.0:
+            a_cmd = max(0.0, self.config.accel_speed_kp * error_ms)
         if a_cmd > self.config.accel_deadband_ms2:
             throttle = a_cmd / max(0.1, self.config.throttle_accel_ms2)
             return max(0.0, min(self.config.max_gas, throttle)), 0.0
@@ -400,16 +451,30 @@ class RouteFollower:
             return 0.0, max(0.0, min(self.config.max_brake, brake))
         return 0.0, 0.0
 
-    def _exit_throttle_target(self, route_index: int, target_speed_kmh: float) -> float:
+    def _exit_throttle_target(
+        self,
+        route_index: int,
+        target_speed_kmh: float,
+        route_s_m: float | None = None,
+    ) -> float:
         if self.config.exit_throttle_lookahead_m <= 0.0:
             return target_speed_kmh
-        current_profile = self._target_speed(self.route.points[route_index % len(self.route.points)].speed_kmh)
-        probe_profile = self._target_speed(
-            self.route.target_ahead(route_index, self.config.exit_throttle_probe_m).speed_kmh
-        )
-        exit_profile = self._target_speed(
-            self.route.target_ahead(route_index, self.config.exit_throttle_lookahead_m).speed_kmh
-        )
+        if route_s_m is None:
+            current_profile = self._target_speed(self.route.points[route_index % len(self.route.points)].speed_kmh)
+            probe_profile = self._target_speed(
+                self.route.target_ahead(route_index, self.config.exit_throttle_probe_m).speed_kmh
+            )
+            exit_profile = self._target_speed(
+                self.route.target_ahead(route_index, self.config.exit_throttle_lookahead_m).speed_kmh
+            )
+        else:
+            current_profile = self._target_speed(self.route.sample_at_distance(route_s_m).speed_kmh)
+            probe_profile = self._target_speed(
+                self.route.target_from_s(route_s_m, self.config.exit_throttle_probe_m).speed_kmh
+            )
+            exit_profile = self._target_speed(
+                self.route.target_from_s(route_s_m, self.config.exit_throttle_lookahead_m).speed_kmh
+            )
         if probe_profile < current_profile + self.config.exit_throttle_min_rise_kmh:
             return target_speed_kmh
         if exit_profile < target_speed_kmh + self.config.exit_throttle_min_target_gain_kmh:
@@ -424,6 +489,7 @@ class RouteFollower:
         low_speed_capture: bool,
         recovery_active: bool,
         brake: float,
+        route_s_m: float | None = None,
     ) -> bool:
         if self.config.accel_full_gas_lookahead_m <= 0.0:
             return False
@@ -433,10 +499,16 @@ class RouteFollower:
             return False
         if speed_error_kmh < -self.config.accel_full_gas_overspeed_kmh:
             return False
-        current_profile = self._target_speed(self.route.points[route_index % len(self.route.points)].speed_kmh)
-        ahead_profile = self._target_speed(
-            self.route.target_ahead(route_index, self.config.accel_full_gas_lookahead_m).speed_kmh
-        )
+        if route_s_m is None:
+            current_profile = self._target_speed(self.route.points[route_index % len(self.route.points)].speed_kmh)
+            ahead_profile = self._target_speed(
+                self.route.target_ahead(route_index, self.config.accel_full_gas_lookahead_m).speed_kmh
+            )
+        else:
+            current_profile = self._target_speed(self.route.sample_at_distance(route_s_m).speed_kmh)
+            ahead_profile = self._target_speed(
+                self.route.target_from_s(route_s_m, self.config.accel_full_gas_lookahead_m).speed_kmh
+            )
         return ahead_profile >= current_profile + self.config.accel_full_gas_min_rise_kmh
 
     def _should_suppress_brake(
@@ -470,6 +542,60 @@ class RouteFollower:
                 cap = min(cap, max(0.0, min(self.config.max_gas, range_cap)))
         return cap
 
+    def _steer_cap(self, route_index: int, steer: float) -> float:
+        if not self.config.steer_cap_ranges:
+            return steer
+        route_size = len(self.route.points)
+        idx = route_index % route_size
+        lower = -self.config.max_steer
+        upper = self.config.max_steer
+        for start, end, range_min, range_max in self.config.steer_cap_ranges:
+            if _index_in_range(idx, start, end, route_size):
+                lower = max(lower, range_min)
+                upper = min(upper, range_max)
+        if lower > upper:
+            lower, upper = upper, lower
+        return max(lower, min(upper, steer))
+
+    def _lateral_guard_steer(self, route_index: int, lateral_error_m: float, steer: float) -> float:
+        if not self.config.lateral_guard_ranges:
+            return steer
+        route_size = len(self.route.points)
+        idx = route_index % route_size
+        correction = 0.0
+        for start, end, min_lateral, max_lateral, gain, limit in self.config.lateral_guard_ranges:
+            if not _index_in_range(idx, start, end, route_size):
+                continue
+            range_limit = max(0.0, abs(limit))
+            if lateral_error_m < min_lateral:
+                correction += min(range_limit, (min_lateral - lateral_error_m) * max(0.0, gain))
+            elif lateral_error_m > max_lateral:
+                correction -= min(range_limit, (lateral_error_m - max_lateral) * max(0.0, gain))
+        return max(-self.config.max_steer, min(self.config.max_steer, steer + correction))
+
+    def _predictive_lateral_guard_steer(
+        self,
+        route_index: int,
+        lateral_error_m: float,
+        lateral_rate_m_s: float,
+        steer: float,
+    ) -> float:
+        if not self.config.predictive_lateral_guard_ranges:
+            return steer
+        route_size = len(self.route.points)
+        idx = route_index % route_size
+        correction = 0.0
+        for start, end, min_lateral, max_lateral, preview_s, gain, limit in self.config.predictive_lateral_guard_ranges:
+            if not _index_in_range(idx, start, end, route_size):
+                continue
+            predicted_lateral = lateral_error_m + lateral_rate_m_s * max(0.0, preview_s)
+            range_limit = max(0.0, abs(limit))
+            if predicted_lateral < min_lateral:
+                correction += min(range_limit, (min_lateral - predicted_lateral) * max(0.0, gain))
+            elif predicted_lateral > max_lateral:
+                correction -= min(range_limit, (predicted_lateral - max_lateral) * max(0.0, gain))
+        return max(-self.config.max_steer, min(self.config.max_steer, steer + correction))
+
     def _speed_gear_target(self, speed_kmh: float) -> int:
         if speed_kmh <= 105.0:
             return 2
@@ -494,14 +620,52 @@ class RouteFollower:
         steering_angle = math.atan(self.config.wheelbase_m * curvature)
         return steering_angle / math.radians(35.0)
 
+    def _hybrid_steer(
+        self,
+        frame: TelemetryFrame,
+        route_index: int,
+        route_s_m: float,
+        lateral_error: float,
+        lateral_rate_m_s: float = 0.0,
+    ) -> float:
+        stanley = self._stanley_steer(
+            frame,
+            route_index,
+            lateral_error,
+            lateral_rate_m_s,
+            route_s_m=route_s_m,
+        )
+        max_speed = max(0.0, self.config.hybrid_blend_max_kmh)
+        min_error = max(0.0, self.config.hybrid_blend_min_error_m)
+        full_error = max(min_error + 0.01, self.config.hybrid_blend_full_error_m)
+        if max_speed <= 0.0:
+            return stanley
+        speed_factor = max(0.0, min(1.0, (max_speed - frame.speed_kmh) / max(1.0, max_speed * 0.35)))
+        error_factor = max(0.0, min(1.0, (abs(lateral_error) - min_error) / (full_error - min_error)))
+        blend = speed_factor * error_factor
+        if blend <= 0.0:
+            return stanley
+
+        lookahead = self._hybrid_tracking_lookahead(frame.speed_kmh)
+        target = self.route.target_from_s(route_s_m, lookahead)
+        pursuit = self._pure_pursuit_steer(frame, target.x, target.z, lookahead)
+        lateral_correction = max(
+            -self.config.hybrid_lateral_error_limit,
+            min(self.config.hybrid_lateral_error_limit, -lateral_error * self.config.hybrid_lateral_error_gain),
+        )
+        weight = max(0.0, min(1.0, self.config.hybrid_pure_pursuit_weight)) * blend
+        lateral_correction *= blend
+        return stanley * (1.0 - weight) + pursuit * weight + lateral_correction
+
     def _stanley_steer(
         self,
         frame: TelemetryFrame,
         route_index: int,
         lateral_error: float,
         lateral_rate_m_s: float = 0.0,
+        route_s_m: float | None = None,
     ) -> float:
-        route_heading = self._route_heading(route_index, self.config.heading_lookahead_m)
+        route_heading = self._route_heading(route_index, self.config.heading_lookahead_m, route_s_m)
         vehicle_yaw = normalize_angle(frame.heading + math.pi / 2.0)
         heading_error = normalize_angle(route_heading - vehicle_yaw) * self.config.heading_steer_gain
         speed_ms = max(0.0, frame.speed_kmh / 3.6)
@@ -525,8 +689,11 @@ class RouteFollower:
         )
         curvature_ff = 0.0
         if self.config.stanley_curvature_feedforward_gain != 0.0:
+            curvature = self.route.curvature_at(route_index)
+            if route_s_m is not None:
+                curvature = self.route.sample_at_distance(route_s_m).curvature
             curvature_ff = (
-                math.atan(self.config.wheelbase_m * self.route.curvature_at(route_index))
+                math.atan(self.config.wheelbase_m * curvature)
                 * self.config.stanley_curvature_feedforward_gain
             )
         steering_angle = curvature_ff + heading_error - cross_track

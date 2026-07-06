@@ -65,6 +65,8 @@ class RouteMatch:
     index: int
     distance_m: float
     signed_lateral_error_m: float
+    projected_s_m: float = 0.0
+    segment_t: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -117,6 +119,9 @@ class DriveConfig:
     no_brake_max_overspeed_kmh: float = 12.0
     no_brake_min_gas: float = 1.0
     gas_cap_ranges: tuple[tuple[int, int, float], ...] = ()
+    steer_cap_ranges: tuple[tuple[int, int, float, float], ...] = ()
+    lateral_guard_ranges: tuple[tuple[int, int, float, float, float, float], ...] = ()
+    predictive_lateral_guard_ranges: tuple[tuple[int, int, float, float, float, float, float], ...] = ()
     wheelbase_m: float = 2.7
     speed_kp: float = 0.055
     speed_ki: float = 0.006
@@ -129,6 +134,7 @@ class DriveConfig:
     brake_decel_ms2: float = 11.0
     accel_deadband_ms2: float = 0.20
     brake_accel_deadband_ms2: float = 0.30
+    accel_no_brake_under_target_kmh: float = 3.0
     speed_deadband_kmh: float = 1.5
     brake_deadband_kmh: float = 2.0
     brake_gain: float = 0.08
@@ -145,6 +151,15 @@ class DriveConfig:
     stanley_low_speed_cross_track_scale: float = 1.0
     stanley_low_speed_max_kmh: float = 95.0
     stanley_low_speed_min_error_m: float = 0.45
+    hybrid_blend_max_kmh: float = 95.0
+    hybrid_blend_min_error_m: float = 0.45
+    hybrid_blend_full_error_m: float = 1.20
+    hybrid_pure_pursuit_weight: float = 0.70
+    hybrid_tracking_lookahead_min_m: float = 5.0
+    hybrid_tracking_lookahead_max_m: float = 14.0
+    hybrid_tracking_lookahead_speed_gain: float = 0.08
+    hybrid_lateral_error_gain: float = 0.16
+    hybrid_lateral_error_limit: float = 0.45
     lateral_error_steer_gain: float = 0.11
     lateral_error_steer_limit: float = 0.80
     lateral_error_recovery_gain_scale: float = 0.45

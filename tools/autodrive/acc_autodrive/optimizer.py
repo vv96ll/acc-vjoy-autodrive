@@ -156,10 +156,11 @@ def generate_physics_speed_profile(
     accel_ms2 = max(0.1, accel_ms2)
     curvature_epsilon = max(1e-8, curvature_epsilon)
 
-    speeds = []
+    curve_caps = []
     for curvature in curvatures:
         curve_speed = math.sqrt(max(0.1, lateral_accel_ms2) / (abs(curvature) + curvature_epsilon))
-        speeds.append(max(min_speed_ms, min(max_speed_ms, curve_speed)))
+        curve_caps.append(max(min_speed_ms, min(max_speed_ms, curve_speed)))
+    speeds = list(curve_caps)
 
     segment_lengths = _segment_lengths(route)
     for _ in range(2):
@@ -178,6 +179,7 @@ def generate_physics_speed_profile(
 
     if smooth_radius > 0:
         speeds = _smooth_circular(speeds, smooth_radius)
+        speeds = [min(speed, curve_cap) for speed, curve_cap in zip(speeds, curve_caps)]
         for _ in range(2):
             for idx in reversed(range(len(speeds))):
                 nxt = (idx + 1) % len(speeds)

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TextIO
 
 from .control import RouteFollower, normalize_angle
-from .models import ControlCommand, DriveConfig, TelemetryFrame
+from .models import ControlCommand, DriveConfig, RouteMatch, TelemetryFrame
 from .optimizer import (
     cap_speed_profile,
     generate_physics_speed_profile,
@@ -283,6 +283,15 @@ def main(argv: list[str] | None = None) -> int:
             stanley_low_speed_cross_track_scale=args.stanley_low_speed_cross_track_scale,
             stanley_low_speed_max_kmh=args.stanley_low_speed_max_speed,
             stanley_low_speed_min_error_m=args.stanley_low_speed_min_error,
+            hybrid_blend_max_kmh=args.hybrid_blend_max_speed,
+            hybrid_blend_min_error_m=args.hybrid_blend_min_error,
+            hybrid_blend_full_error_m=args.hybrid_blend_full_error,
+            hybrid_pure_pursuit_weight=args.hybrid_pure_pursuit_weight,
+            hybrid_tracking_lookahead_min_m=args.hybrid_lookahead_min,
+            hybrid_tracking_lookahead_max_m=args.hybrid_lookahead_max,
+            hybrid_tracking_lookahead_speed_gain=args.hybrid_lookahead_gain,
+            hybrid_lateral_error_gain=args.hybrid_lateral_gain,
+            hybrid_lateral_error_limit=args.hybrid_lateral_limit,
             speed_lookahead_min_m=args.speed_lookahead_min,
             speed_lookahead_max_m=args.speed_lookahead_max,
             speed_lookahead_gain=args.speed_lookahead_gain,
@@ -299,6 +308,11 @@ def main(argv: list[str] | None = None) -> int:
             no_brake_max_overspeed_kmh=args.no_brake_max_overspeed,
             no_brake_min_gas=args.no_brake_min_gas,
             gas_cap_ranges=tuple(_parse_gas_cap_ranges(args.gas_cap_range)),
+            steer_cap_ranges=tuple(_parse_steer_cap_ranges(args.steer_cap_range)),
+            lateral_guard_ranges=tuple(_parse_lateral_guard_ranges(args.lateral_guard_range)),
+            predictive_lateral_guard_ranges=tuple(
+                _parse_predictive_lateral_guard_ranges(args.predictive_lateral_guard_range)
+            ),
             speed_kp=args.speed_kp,
             speed_ki=args.speed_ki,
             speed_kd=args.speed_kd,
@@ -310,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
             brake_decel_ms2=args.brake_decel,
             accel_deadband_ms2=args.accel_deadband,
             brake_accel_deadband_ms2=args.brake_accel_deadband,
+            accel_no_brake_under_target_kmh=args.accel_no_brake_under_target,
             speed_deadband_kmh=args.speed_deadband,
             brake_deadband_kmh=args.brake_deadband,
             brake_gain=args.brake_gain,
@@ -380,6 +395,15 @@ def main(argv: list[str] | None = None) -> int:
             stanley_low_speed_cross_track_scale=args.stanley_low_speed_cross_track_scale,
             stanley_low_speed_max_kmh=args.stanley_low_speed_max_speed,
             stanley_low_speed_min_error_m=args.stanley_low_speed_min_error,
+            hybrid_blend_max_kmh=args.hybrid_blend_max_speed,
+            hybrid_blend_min_error_m=args.hybrid_blend_min_error,
+            hybrid_blend_full_error_m=args.hybrid_blend_full_error,
+            hybrid_pure_pursuit_weight=args.hybrid_pure_pursuit_weight,
+            hybrid_tracking_lookahead_min_m=args.hybrid_lookahead_min,
+            hybrid_tracking_lookahead_max_m=args.hybrid_lookahead_max,
+            hybrid_tracking_lookahead_speed_gain=args.hybrid_lookahead_gain,
+            hybrid_lateral_error_gain=args.hybrid_lateral_gain,
+            hybrid_lateral_error_limit=args.hybrid_lateral_limit,
             speed_lookahead_min_m=args.speed_lookahead_min,
             speed_lookahead_max_m=args.speed_lookahead_max,
             speed_lookahead_gain=args.speed_lookahead_gain,
@@ -396,6 +420,11 @@ def main(argv: list[str] | None = None) -> int:
             no_brake_max_overspeed_kmh=args.no_brake_max_overspeed,
             no_brake_min_gas=args.no_brake_min_gas,
             gas_cap_ranges=tuple(_parse_gas_cap_ranges(args.gas_cap_range)),
+            steer_cap_ranges=tuple(_parse_steer_cap_ranges(args.steer_cap_range)),
+            lateral_guard_ranges=tuple(_parse_lateral_guard_ranges(args.lateral_guard_range)),
+            predictive_lateral_guard_ranges=tuple(
+                _parse_predictive_lateral_guard_ranges(args.predictive_lateral_guard_range)
+            ),
             speed_kp=args.speed_kp,
             speed_ki=args.speed_ki,
             speed_kd=args.speed_kd,
@@ -407,6 +436,7 @@ def main(argv: list[str] | None = None) -> int:
             brake_decel_ms2=args.brake_decel,
             accel_deadband_ms2=args.accel_deadband,
             brake_accel_deadband_ms2=args.brake_accel_deadband,
+            accel_no_brake_under_target_kmh=args.accel_no_brake_under_target,
             speed_deadband_kmh=args.speed_deadband,
             brake_deadband_kmh=args.brake_deadband,
             brake_gain=args.brake_gain,
@@ -476,6 +506,15 @@ def main(argv: list[str] | None = None) -> int:
             stanley_low_speed_cross_track_scale=args.stanley_low_speed_cross_track_scale,
             stanley_low_speed_max_kmh=args.stanley_low_speed_max_speed,
             stanley_low_speed_min_error_m=args.stanley_low_speed_min_error,
+            hybrid_blend_max_kmh=args.hybrid_blend_max_speed,
+            hybrid_blend_min_error_m=args.hybrid_blend_min_error,
+            hybrid_blend_full_error_m=args.hybrid_blend_full_error,
+            hybrid_pure_pursuit_weight=args.hybrid_pure_pursuit_weight,
+            hybrid_tracking_lookahead_min_m=args.hybrid_lookahead_min,
+            hybrid_tracking_lookahead_max_m=args.hybrid_lookahead_max,
+            hybrid_tracking_lookahead_speed_gain=args.hybrid_lookahead_gain,
+            hybrid_lateral_error_gain=args.hybrid_lateral_gain,
+            hybrid_lateral_error_limit=args.hybrid_lateral_limit,
             speed_lookahead_min_m=args.speed_lookahead_min,
             speed_lookahead_max_m=args.speed_lookahead_max,
             speed_lookahead_gain=args.speed_lookahead_gain,
@@ -492,6 +531,11 @@ def main(argv: list[str] | None = None) -> int:
             no_brake_max_overspeed_kmh=args.no_brake_max_overspeed,
             no_brake_min_gas=args.no_brake_min_gas,
             gas_cap_ranges=tuple(_parse_gas_cap_ranges(args.gas_cap_range)),
+            steer_cap_ranges=tuple(_parse_steer_cap_ranges(args.steer_cap_range)),
+            lateral_guard_ranges=tuple(_parse_lateral_guard_ranges(args.lateral_guard_range)),
+            predictive_lateral_guard_ranges=tuple(
+                _parse_predictive_lateral_guard_ranges(args.predictive_lateral_guard_range)
+            ),
             speed_kp=args.speed_kp,
             speed_ki=args.speed_ki,
             speed_kd=args.speed_kd,
@@ -503,6 +547,7 @@ def main(argv: list[str] | None = None) -> int:
             brake_decel_ms2=args.brake_decel,
             accel_deadband_ms2=args.accel_deadband,
             brake_accel_deadband_ms2=args.brake_accel_deadband,
+            accel_no_brake_under_target_kmh=args.accel_no_brake_under_target,
             speed_deadband_kmh=args.speed_deadband,
             brake_deadband_kmh=args.brake_deadband,
             brake_gain=args.brake_gain,
@@ -618,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--steer-controller", choices=("stanley", "pure-pursuit"), default="stanley")
+    parser.add_argument("--steer-controller", choices=("stanley", "pure-pursuit", "hybrid"), default="stanley")
     parser.add_argument("--heading-steer-gain", type=float, default=0.85, help="Stanley heading-error steering gain")
     parser.add_argument("--heading-lookahead", type=float, default=10.0, help="Meters ahead used to smooth route heading")
     parser.add_argument("--stanley-gain", type=float, default=1.10, help="Stanley cross-track steering gain")
@@ -628,6 +673,15 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--stanley-low-speed-cross-track-scale", type=float, default=1.0, help="Scale Stanley cross-track gain below --stanley-low-speed-max-speed when route error is large")
     parser.add_argument("--stanley-low-speed-max-speed", type=float, default=95.0, help="Maximum speed for low-speed Stanley cross-track scaling")
     parser.add_argument("--stanley-low-speed-min-error", type=float, default=0.45, help="Minimum lateral route error for low-speed Stanley cross-track scaling")
+    parser.add_argument("--hybrid-blend-max-speed", type=float, default=95.0, help="Maximum speed where hybrid steering blends in short-lookahead pure pursuit")
+    parser.add_argument("--hybrid-blend-min-error", type=float, default=0.45, help="Minimum route error where hybrid steering blends in short-lookahead pure pursuit")
+    parser.add_argument("--hybrid-blend-full-error", type=float, default=1.20, help="Route error where hybrid steering reaches full blend weight")
+    parser.add_argument("--hybrid-pure-pursuit-weight", type=float, default=0.70, help="Pure-pursuit weight in hybrid steering when active")
+    parser.add_argument("--hybrid-lookahead-min", type=float, default=5.0, help="Minimum hybrid short tracking lookahead in meters")
+    parser.add_argument("--hybrid-lookahead-max", type=float, default=14.0, help="Maximum hybrid short tracking lookahead in meters")
+    parser.add_argument("--hybrid-lookahead-gain", type=float, default=0.08, help="Hybrid short tracking lookahead meters per km/h")
+    parser.add_argument("--hybrid-lateral-gain", type=float, default=0.16, help="Direct lateral-error steering gain for hybrid tracking")
+    parser.add_argument("--hybrid-lateral-limit", type=float, default=0.45, help="Maximum direct lateral-error steering correction for hybrid tracking")
     parser.add_argument("--speed-lookahead-min", type=float, default=4.0, help="Minimum speed-target lookahead in meters")
     parser.add_argument("--speed-lookahead-max", type=float, default=24.0, help="Maximum speed-target lookahead in meters")
     parser.add_argument("--speed-lookahead-gain", type=float, default=0.08, help="Speed-target lookahead meters per km/h")
@@ -644,6 +698,9 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-brake-max-overspeed", type=float, default=12.0, help="Maximum overspeed in km/h where --no-brake-range can suppress brake")
     parser.add_argument("--no-brake-min-gas", type=float, default=1.0, help="Minimum gas command while --no-brake-range is active")
     parser.add_argument("--gas-cap-range", action="append", default=[], help="Cap gas in route index range START:END:CAP; can be repeated")
+    parser.add_argument("--steer-cap-range", action="append", default=[], help="Clamp steer in route index range START:END:MIN:MAX; can be repeated")
+    parser.add_argument("--lateral-guard-range", action="append", default=[], help="Add boundary steering in route index range START:END:MIN_LAT:MAX_LAT:GAIN:LIMIT; can be repeated")
+    parser.add_argument("--predictive-lateral-guard-range", action="append", default=[], help="Add predictive boundary steering in route index range START:END:MIN_LAT:MAX_LAT:PREVIEW_S:GAIN:LIMIT; can be repeated")
     parser.add_argument("--speed-kp", type=float, default=0.055, help="Speed PID proportional gain")
     parser.add_argument("--speed-ki", type=float, default=0.006, help="Speed PID integral gain")
     parser.add_argument("--speed-kd", type=float, default=0.012, help="Speed PID derivative gain")
@@ -655,6 +712,7 @@ def _add_steer_stability_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--brake-decel", type=float, default=11.0, help="Deceleration mapped to full brake in m/s^2")
     parser.add_argument("--accel-deadband", type=float, default=0.20, help="Positive acceleration deadband before throttle")
     parser.add_argument("--brake-accel-deadband", type=float, default=0.30, help="Negative acceleration deadband before brake")
+    parser.add_argument("--accel-no-brake-under-target", type=float, default=3.0, help="Disable negative acceleration feedforward braking when actual speed is this many km/h below target")
     parser.add_argument("--speed-deadband", type=float, default=1.5, help="Coast when target/current speed differ by less than this km/h")
     parser.add_argument("--brake-deadband", type=float, default=2.0, help="Do not brake until overspeed exceeds this km/h")
     parser.add_argument("--brake-gain", type=float, default=0.08, help="Brake command per km/h of overspeed beyond the brake deadband")
@@ -956,6 +1014,63 @@ def _parse_gas_cap_ranges(values: list[str]) -> list[tuple[int, int, float]]:
     return ranges
 
 
+def _parse_steer_cap_ranges(values: list[str]) -> list[tuple[int, int, float, float]]:
+    ranges: list[tuple[int, int, float, float]] = []
+    for value in values:
+        parts = value.split(":")
+        if len(parts) != 4:
+            raise ValueError(f"steer cap range must be START:END:MIN:MAX, got {value!r}")
+        start_text, end_text, min_text, max_text = parts
+        ranges.append((int(start_text), int(end_text), float(min_text), float(max_text)))
+    return ranges
+
+
+def _parse_lateral_guard_ranges(values: list[str]) -> list[tuple[int, int, float, float, float, float]]:
+    ranges: list[tuple[int, int, float, float, float, float]] = []
+    for value in values:
+        parts = value.split(":")
+        if len(parts) != 6:
+            raise ValueError(f"lateral guard range must be START:END:MIN_LAT:MAX_LAT:GAIN:LIMIT, got {value!r}")
+        start_text, end_text, min_text, max_text, gain_text, limit_text = parts
+        ranges.append(
+            (
+                int(start_text),
+                int(end_text),
+                float(min_text),
+                float(max_text),
+                float(gain_text),
+                float(limit_text),
+            )
+        )
+    return ranges
+
+
+def _parse_predictive_lateral_guard_ranges(
+    values: list[str],
+) -> list[tuple[int, int, float, float, float, float, float]]:
+    ranges: list[tuple[int, int, float, float, float, float, float]] = []
+    for value in values:
+        parts = value.split(":")
+        if len(parts) != 7:
+            raise ValueError(
+                "predictive lateral guard range must be "
+                f"START:END:MIN_LAT:MAX_LAT:PREVIEW_S:GAIN:LIMIT, got {value!r}"
+            )
+        start_text, end_text, min_text, max_text, preview_text, gain_text, limit_text = parts
+        ranges.append(
+            (
+                int(start_text),
+                int(end_text),
+                float(min_text),
+                float(max_text),
+                float(preview_text),
+                float(gain_text),
+                float(limit_text),
+            )
+        )
+    return ranges
+
+
 def _run_drive_auto_recover(args: argparse.Namespace) -> int:
     recover_args = _drive_auto_recover_args(args)
     recover_config = DriveConfig(
@@ -982,6 +1097,15 @@ def _run_drive_auto_recover(args: argparse.Namespace) -> int:
         stanley_low_speed_cross_track_scale=args.stanley_low_speed_cross_track_scale,
         stanley_low_speed_max_kmh=args.stanley_low_speed_max_speed,
         stanley_low_speed_min_error_m=args.stanley_low_speed_min_error,
+        hybrid_blend_max_kmh=args.hybrid_blend_max_speed,
+        hybrid_blend_min_error_m=args.hybrid_blend_min_error,
+        hybrid_blend_full_error_m=args.hybrid_blend_full_error,
+        hybrid_pure_pursuit_weight=args.hybrid_pure_pursuit_weight,
+        hybrid_tracking_lookahead_min_m=args.hybrid_lookahead_min,
+        hybrid_tracking_lookahead_max_m=args.hybrid_lookahead_max,
+        hybrid_tracking_lookahead_speed_gain=args.hybrid_lookahead_gain,
+        hybrid_lateral_error_gain=args.hybrid_lateral_gain,
+        hybrid_lateral_error_limit=args.hybrid_lateral_limit,
         speed_lookahead_min_m=args.speed_lookahead_min,
         speed_lookahead_max_m=min(args.speed_lookahead_max, 16.0),
         speed_lookahead_gain=min(args.speed_lookahead_gain, 0.05),
@@ -1014,6 +1138,9 @@ def _run_drive_auto_recover(args: argparse.Namespace) -> int:
         steer_rate_limit_bypass_steer=args.steer_rate_limit_bypass_steer,
         steer_rate_limit_bypass_per_s=args.steer_rate_limit_bypass,
         recovery_steer_rate_limit_per_s=args.recovery_steer_rate_limit,
+        predictive_lateral_guard_ranges=tuple(
+            _parse_predictive_lateral_guard_ranges(args.predictive_lateral_guard_range)
+        ),
     )
     print(
         "auto_recover start "
@@ -1078,6 +1205,15 @@ def _drive_auto_recover_args(args: argparse.Namespace) -> argparse.Namespace:
         stanley_low_speed_cross_track_scale=getattr(args, "stanley_low_speed_cross_track_scale", 1.0),
         stanley_low_speed_max_speed=getattr(args, "stanley_low_speed_max_speed", 95.0),
         stanley_low_speed_min_error=getattr(args, "stanley_low_speed_min_error", 0.45),
+        hybrid_blend_max_speed=getattr(args, "hybrid_blend_max_speed", 95.0),
+        hybrid_blend_min_error=getattr(args, "hybrid_blend_min_error", 0.45),
+        hybrid_blend_full_error=getattr(args, "hybrid_blend_full_error", 1.20),
+        hybrid_pure_pursuit_weight=getattr(args, "hybrid_pure_pursuit_weight", 0.70),
+        hybrid_lookahead_min=getattr(args, "hybrid_lookahead_min", 5.0),
+        hybrid_lookahead_max=getattr(args, "hybrid_lookahead_max", 14.0),
+        hybrid_lookahead_gain=getattr(args, "hybrid_lookahead_gain", 0.08),
+        hybrid_lateral_gain=getattr(args, "hybrid_lateral_gain", 0.16),
+        hybrid_lateral_limit=getattr(args, "hybrid_lateral_limit", 0.45),
         speed_lookahead_min=args.speed_lookahead_min,
         speed_lookahead_max=args.speed_lookahead_max,
         speed_lookahead_gain=args.speed_lookahead_gain,
@@ -1089,6 +1225,7 @@ def _drive_auto_recover_args(args: argparse.Namespace) -> argparse.Namespace:
         accel_full_gas_min_rise=getattr(args, "accel_full_gas_min_rise", 3.0),
         accel_full_gas_overspeed=getattr(args, "accel_full_gas_overspeed", 1.0),
         accel_full_gas_max_error=getattr(args, "accel_full_gas_max_error", 1.8),
+        accel_no_brake_under_target=getattr(args, "accel_no_brake_under_target", 3.0),
         speed_deadband=args.speed_deadband,
         brake_deadband=args.brake_deadband,
         capture_max_gas=args.capture_max_gas,
@@ -1280,7 +1417,7 @@ def run_route(args: argparse.Namespace, config: DriveConfig, write_vjoy: bool) -
                 command = ControlCommand(0.0, 0.0, config.finish_brake, reason="drive_recover:blocked")
                 if vjoy:
                     vjoy.apply(command)
-                _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m)
+                _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
                 print(_status_line(frame, command, match.index, match.distance_m))
                 if vjoy:
                     vjoy.release()
@@ -1325,7 +1462,7 @@ def run_route(args: argparse.Namespace, config: DriveConfig, write_vjoy: bool) -
                 return 0
             if vjoy:
                 vjoy.apply(command)
-            _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m)
+            _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
             print(_status_line(frame, command, match.index, match.distance_m))
             if invalid_lap_abort:
                 _finish_stop_after_wrap(
@@ -1383,7 +1520,7 @@ def _finish_stop_after_wrap(
     finish_steer = _finish_centered_steer(last_command.steer, 1.0 / config.loop_hz)
     command, match = _finish_braking_command(follower, frame, config, brake, finish_steer)
     if not write_vjoy:
-        _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m)
+        _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
         return
 
     deadline = time.monotonic() + max(0.0, config.finish_stop_timeout_s)
@@ -1394,7 +1531,7 @@ def _finish_stop_after_wrap(
         command, match = _finish_braking_command(follower, frame, config, brake, finish_steer)
         if vjoy:
             vjoy.apply(command)
-        _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m)
+        _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
         print(_status_line(frame, command, match.index, match.distance_m))
         if frame.speed_kmh <= config.finish_stop_speed_kmh:
             break
@@ -1403,7 +1540,7 @@ def _finish_stop_after_wrap(
     final_command = ControlCommand(0.0, 0.0, brake, reason="route_wrap_stop:stopped")
     if vjoy:
         vjoy.apply(final_command)
-    _log(log_file, frame, final_command, match.index, match.distance_m, match.signed_lateral_error_m)
+    _log(log_file, frame, final_command, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
 
 
 def _finish_braking_command(
@@ -1496,6 +1633,7 @@ def recover_pose(args: argparse.Namespace, config: DriveConfig) -> int:
                 initial_match.index,
                 initial_match.distance_m,
                 initial_match.signed_lateral_error_m,
+                match=initial_match,
             )
             print(
                 f"{_status_line(initial_frame, command, initial_match.index, initial_match.distance_m)} "
@@ -1511,7 +1649,7 @@ def recover_pose(args: argparse.Namespace, config: DriveConfig) -> int:
                 match = route.nearest(frame.x, frame.z, follower.state.nearest_index)
                 command = ControlCommand(0.0, 0.0, 0.0, reason="recover:timeout")
                 vjoy.apply(command)
-                _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m)
+                _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
                 print(_status_line(frame, command, match.index, match.distance_m))
                 return finish_recovery(4, frame, match, command)
 
@@ -1646,7 +1784,7 @@ def recover_pose(args: argparse.Namespace, config: DriveConfig) -> int:
                 progress_max_speed = 0.0
 
             vjoy.apply(command)
-            _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m)
+            _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
             if now - last_print_ts >= max(0.0, args.print_interval):
                 print(
                     f"{_status_line(frame, command, match.index, match.distance_m)} "
@@ -1661,7 +1799,7 @@ def recover_pose(args: argparse.Namespace, config: DriveConfig) -> int:
             if braking and frame.speed_kmh <= args.ready_speed:
                 final = _recovery_ready_command(args)
                 vjoy.apply(final)
-                _log(log_file, frame, final, match.index, match.distance_m, match.signed_lateral_error_m)
+                _log(log_file, frame, final, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
                 print(
                     f"{_status_line(frame, final, match.index, match.distance_m)} "
                     f"hdg_err={math.degrees(heading_error):+.1f}deg"
@@ -1709,7 +1847,7 @@ def run_pit_exit(args: argparse.Namespace, config: DriveConfig) -> int:
             reason = f"{active}:{command.reason}"
             command = ControlCommand(command.steer, command.gas, command.brake, command.gear_up, command.gear_down, reason)
             vjoy.apply(command)
-            _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m)
+            _log(log_file, frame, command, match.index, match.distance_m, match.signed_lateral_error_m, match=match)
             print(_status_line(frame, command, match.index, match.distance_m))
             if command.reason.endswith("abort"):
                 return 3
@@ -1756,36 +1894,41 @@ def _log(
     route_index: int,
     route_error_m: float,
     lateral_error_m: float,
+    match: RouteMatch | None = None,
 ) -> None:
     if f is None:
         return
+    row = {
+        "ts": frame.timestamp,
+        "packet": frame.packet_id,
+        "track": frame.track,
+        "car": frame.car_model,
+        "x": frame.x,
+        "y": frame.y,
+        "z": frame.z,
+        "heading": frame.heading,
+        "speed_kmh": frame.speed_kmh,
+        "target_speed_kmh": command.target_speed_kmh,
+        "gear": frame.gear,
+        "rpm": frame.rpm,
+        "current_lap_ms": frame.current_lap_ms,
+        "is_valid_lap": frame.is_valid_lap,
+        "route_index": route_index,
+        "route_error_m": route_error_m,
+        "lateral_error_m": lateral_error_m,
+        "steer": command.steer,
+        "gas": command.gas,
+        "brake": command.brake,
+        "gear_up": command.gear_up,
+        "gear_down": command.gear_down,
+        "reason": command.reason,
+    }
+    if match is not None:
+        row["route_projected_s_m"] = match.projected_s_m
+        row["route_segment_t"] = match.segment_t
     f.write(
         json.dumps(
-            {
-                "ts": frame.timestamp,
-                "packet": frame.packet_id,
-                "track": frame.track,
-                "car": frame.car_model,
-                "x": frame.x,
-                "y": frame.y,
-                "z": frame.z,
-                "heading": frame.heading,
-                "speed_kmh": frame.speed_kmh,
-                "target_speed_kmh": command.target_speed_kmh,
-                "gear": frame.gear,
-                "rpm": frame.rpm,
-                "current_lap_ms": frame.current_lap_ms,
-                "is_valid_lap": frame.is_valid_lap,
-                "route_index": route_index,
-                "route_error_m": route_error_m,
-                "lateral_error_m": lateral_error_m,
-                "steer": command.steer,
-                "gas": command.gas,
-                "brake": command.brake,
-                "gear_up": command.gear_up,
-                "gear_down": command.gear_down,
-                "reason": command.reason,
-            },
+            row,
             separators=(",", ":"),
         )
         + "\n"
